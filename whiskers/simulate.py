@@ -716,6 +716,7 @@ async def run_scenes(bot: WhiskersBot, guild_id: int, owner_id: int, owner_name:
             brain = Brain(cfg, db, bot.llm, bot.scheduler, rng=random.Random(number))
             brain.user_id = bot.user.id if bot.user else 0
             brain.slot_key = CHORES  # keep real channels' cached conversations where they are
+            brain.logs_chat = False  # its made-up chat has its own transcript; the chat log is for the real channels
             brain.set_owner(guild_id, owner_id)
             fill = {"name": cat, "owner": owner_name, **brain.pronouns}
             channel_id = next(rooms)  # a fresh "room" per scene

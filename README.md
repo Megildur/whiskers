@@ -157,7 +157,9 @@ You can also decide yourself with `/whiskers personality speech`: lock it back t
 - **Memories**: while things are quiet, Whiskers turns chat into short diary entries ("Alice gave Whiskers a laser pointer and it chased it for an hour") and recalls the relevant ones when a topic comes up again. Up to three go into each reply: his newest memory of the person talking and the ones that match what's being said. The memory writer is shown his five newest memories so it doesn't write the same moment twice, is told to skip people testing or discussing him as a program, and a memory that retells one he already has (most of its words already in it) is dropped.
 - **People**: facts about each person (pets, hobbies, how they treat Whiskers; the newest five go into the notes), how well it knows them, how much it likes them, and what it loves and doesn't like with them overall.
 
-It never reads channels it isn't allowed in, deleted and edited messages are updated in its chat log, and people can see or erase what it knows about them with `/cat memories` and `/cat forget-me`. Everything is stored in `data/whiskers.db` on your server.
+It never reads channels it isn't allowed in, deleted and edited messages are updated in its chat log, and people can see or erase what it knows about them with `/cat memories` and `/cat forget-me`. What it remembers is stored in `data/whiskers.db` on your server.
+
+Separately, for debugging, it writes a readable **chat log** to `data/chat-log.txt` on your server: every message in the channels it listens to, and for each reply what it was told first (its mood, fixation, memories, the scene, a game it's in), what the model wrote (the private scene note, feeling and where it is), what was posted, and the memories it writes. This is a plain copy of the chat, so `/cat forget-me` and `/whiskers memory forget` don't remove people from it, and edited or deleted messages stay as they were said. It keeps itself small instead: it rolls over at 800 KB and keeps two older files (`chat-log.txt.1` and `.2`), so it holds roughly the last few days of a busy channel. The simulation's made-up chat is not in it. Set `CHAT_LOG=false` to turn it off.
 
 ## How replies stay fast
 
@@ -191,6 +193,7 @@ The commented `.env.example` lists them all. The ones you might change:
 - `LLM_SAVED_CHANNELS`: how many channels are kept on disk to come back quickly after losing their slot or a restart (default 4, about 0.5 GB of disk each with `nemo-12b`, plus two copies of its prompt).
 - `LLM_FLASH_ATTN`: `auto` (default), `on` or `off`. On a CPU, `off` writes a little faster but reads prompts about a fifth slower, and reading is most of a reply's time, so keep `auto`. The log shows each reply's reading and writing speed if you want to compare.
 - `SCENE_NOTE`: `before` (default) or `after`. `after` makes replies several seconds faster but blander; see [How replies stay fast](#how-replies-stay-fast).
+- `CHAT_LOG`: `true` (default) writes `data/chat-log.txt`, a readable record of the chat and how he answers it; `false` turns it off. See [What it remembers](#what-it-remembers).
 - `TIMEZONE`: so Whiskers knows when it's night (for example `America/New_York`).
 - `CAT_GENDER`: `boy` (default) or `girl`, for the pronouns the story uses.
 - `OWNER_IDS`: your Discord user ID, to use the admin commands in any server.

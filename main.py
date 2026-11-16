@@ -79,6 +79,9 @@ def setup_logging(cfg) -> None:
         handler.setFormatter(formatter)
         root.addHandler(handler)
     logging.getLogger("discord.gateway").setLevel(logging.WARNING)
+    if cfg.chat_log:
+        from whiskers.chatlog import start
+        start(cfg.data_dir)
 
 
 def main() -> None:

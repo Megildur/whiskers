@@ -158,6 +158,7 @@ class Config:
     data_dir: Path
     engine_dir: Path
     models_dir: Path
+    chat_log: bool = True  # write data/chat-log.txt, a readable record of the chat and his replies (chatlog.py)
 
     @property
     def preset(self) -> ModelPreset | None:
@@ -214,4 +215,5 @@ def load_config() -> Config:
         data_dir=data_dir,
         engine_dir=ROOT / "engine",
         models_dir=ROOT / "models",
+        chat_log=_bool("CHAT_LOG", True),
     )

@@ -21,6 +21,7 @@ from .db import (
     retold, same_thing,
 )
 from .llm import CHORES, ChatResult, LLMClient, LLMError, parse_json
+from .chatlog import chat_log, one_line
 from .moods import ARC_BEATS, ARC_LIFETIME, ARCS, Arc, arc_note, fixation_note, rhythm_day, wants_note
 from .prompts import (
     PRONOUNS, SCENE_LIMIT, SUMMARY_SCHEMA, journal_from_lines, load_personality, parse_journal, prefill_messages,
@@ -347,6 +348,7 @@ class Brain:
         self._last_author: dict[int, int] = {}  # channel -> who wrote its newest message
         self._window_start: dict[int, int] = {}
         self._chore_failures: dict[int, int] = {}
+        self.logs_chat = True  # false for a simulation's made-up chat, which has its own transcript
         self._mischief_at: dict[int, float] = {}  # channel -> when Whiskers last tried starting something there
         # channel -> (the game he started, his messages left in it, when it started); in memory only, so a restart ends it
         self._arcs: dict[int, tuple[Arc, int, float]] = {}
@@ -378,6 +380,9 @@ class Brain:
         self._last_author[msg.channel_id] = msg.author_id
         await self.db.touch_profile(msg.guild_id, msg.author_id, msg.author_name,
                                     chatted=decision.reply in ("direct", "home"))
+        outcome = f"will answer ({decision.reply})" if decision.reply else "won't answer"
+        self._chat("#%s %s: %s   [%s%s]", msg.channel_id, msg.author_name, one_line(msg.content), outcome,
+                      f", will react {decision.reaction}" if decision.reaction else "")
         return decision
 
     def set_owner(self, guild_id: int, owner_id: int) -> None:
@@ -591,6 +596,9 @@ class Brain:
         job = ReplyJob("mischief", msg, (channel_id, 0))
         self._jobs[job.key] = job
         log.info("Whiskers is starting some mischief in channel %s.", channel_id)
+        game = self.active_arc(channel_id, now)
+        self._chat("#%s Whiskers decides to start something himself%s", channel_id,
+                      f" (a game: {game[0].key})" if game and game[1] == ARC_BEATS + 1 else "")
         return job
 
     async def respond(self, job: ReplyJob, typing: Callable[[], AsyncContextManager],
@@ -1015,6 +1023,7 @@ class Brain:
             except LLMError as error:
                 log.warning("Couldn't keep a copy of the simulation's prompt: %s", error)
         self._felt.pop(msg.channel_id, None)
+        reacted = ""
         if kind in ("direct", "home"):  # chiming in on other people's chat says little about how they treat Whiskers
             try:
                 await self.feel(msg, parts.feeling, parts.about)
@@ -1024,9 +1033,37 @@ class Brain:
             if emoji:
                 try:
                     await react(msg.message_id, emoji)
+                    reacted = emoji
                 except Exception:  # only an emoji; the reply itself still has to be recorded
                     log.exception("Couldn't react to %s's message", msg.author_name)
+        self._log_reply(msg, kind, notes + after, earlier, since, result.text, text, self._felt.get(msg.channel_id),
+                        reacted, (posted_at or time.monotonic()) - begun, time.monotonic() - begun)
         return text
+
+    def _log_reply(self, msg: Incoming, kind: str, told: list[str], earlier: list[str], since: list[str], raw: str,
+                   posted: str, felt: tuple | None, reacted: str, posted_after: float, done_after: float) -> None:
+        """One entry in the chat log for a reply: what he was told, what the model wrote and what went out."""
+        lines = [f"Whiskers answers {msg.author_name} in #{msg.channel_id} ({kind}"
+                 + (f", {len(since)} new messages" if len(since) > 1 else "") + ")"]
+        if earlier:
+            lines.append("  earlier scene notes: " + " | ".join(one_line(scene, 200) for scene in earlier))
+        lines.append("  told before answering:")
+        lines += [f"    - {one_line(note, 700)}" for note in told]
+        lines.append(f"  the model wrote: {one_line(raw, 900)}")
+        lines.append(f"  posted: {one_line(posted)}")
+        if felt:
+            feeling, about, affection, change = felt
+            lines.append(f"  feeling: {feeling}" + (f" about {about}" if about else "")
+                         + f" (affection toward {msg.author_name} now {affection:+.0f})" + (f", {change}" if change else "")
+                         + (f"; reacted {reacted}" if reacted else ""))
+        elif reacted:
+            lines.append(f"  reacted {reacted}")
+        lines.append(f"  timing: posted after {posted_after:.1f}s, done after {done_after:.1f}s")
+        self._chat("\n".join(lines))
+
+    def _chat(self, text: str, *args: object) -> None:
+        if self.logs_chat:
+            chat_log.info(text, *args)
 
     async def _ready_slot(self, channel_id: int, system: str) -> int | None:
         """This channel's cache slot, with as much of the prompt as possible already loaded."""
@@ -1282,6 +1319,10 @@ class Brain:
             await self.db.add_memory(guild_id, channel_id, summary, involved, rows[-1].created_at)
 
         facts = data.get("facts") if isinstance(data.get("facts"), list) else []
+        self._chat("#%s Whiskers writes a memory of the last %d messages: %s%s", channel_id, len(rows),
+                      one_line(summary) if len(summary) >= 12 else "(nothing worth remembering)",
+                      " | facts: " + one_line("; ".join(f"{i.get('person')}: {i.get('fact')}" for i in facts[:10]
+                                                        if isinstance(i, dict)), 400) if facts else "")
         for item in facts[:10]:
             if not isinstance(item, dict):
                 continue
