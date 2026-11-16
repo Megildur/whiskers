@@ -33,8 +33,8 @@ UNSET_RULE = {
 SPEECH_NAMES = {False: "cat sounds and actions only", True: "has learned to communicate"}
 MISCHIEF_NAMES = {
     "off": "he only reacts",
-    "sometimes": "now and then, at most every 3 hours in a quiet channel (6 if ignored)",
-    "often": "a lot, up to once an hour in a quiet channel (2 if ignored)",
+    "sometimes": "now and then, at most every 2 hours in a quiet channel (4 if ignored)",
+    "often": "a lot, up to every 40 minutes in a quiet channel (80 if ignored)",
 }
 
 
