@@ -1,6 +1,6 @@
 """Whiskers' own wants, so he doesn't only react to people.
 
-Everything here is plain code that picks from lists, so it costs no model time. The mood and the fixation only change at the boundaries of the parts of the day, which keeps the notes that carry them identical between replies, so llama.cpp can keep reading them from its cache (brain.Brain.prepare_next).
+Everything here is plain code that picks from lists, so it costs no model time. The mood and the fixation only change at the boundaries of the parts of the day, which keeps the notes that carry them identical between replies, so llama.cpp can keep reading them from its cache (brain.Brain.prepare_next). The mood note is in every reply; the fixation note is only added to some, and last, so leaving it out costs the cache nothing but its own few words.
 """
 from __future__ import annotations
 
@@ -87,11 +87,18 @@ def rhythm(guild_id: int, day: int, part: str) -> tuple[str, str]:
 
 
 def wants_note(guild_id: int, day: int, part: str) -> str:
-    """His mood and fixation as a note, ending with permission to follow them instead of what people ask."""
-    mood, fixation = rhythm(guild_id, day, part)
-    return (f"Your own mood this {part}: {mood}. Lately you keep coming back to {fixation}. You have a mind of your own: "
-            "when that pulls at you more than what someone wants, do it your way, mention it or go after it, and let "
-            "them keep up.")
+    """His mood as a note, with permission to follow it instead of what people ask once he has reacted to what they just did."""
+    mood = rhythm(guild_id, day, part)[0]
+    return (f"Your own mood this {part}: {mood}. You have a mind of your own: when that pulls at you more than what "
+            "someone wants, you may do it your way and let them keep up, but react to what they just did first.")
+
+
+def fixation_note(guild_id: int, day: int, part: str) -> str:
+    """What he keeps thinking about this part of the day, for the replies that bring it up. It never wins over what someone is doing with him right now."""
+    fixation = rhythm(guild_id, day, part)[1]
+    return (f"Lately you've also been thinking about {fixation}. Only bring it up if nothing else is going on: when "
+            "someone is petting, feeding, playing with or calling you, or you're busy with a game or a toy, give them "
+            "your attention and leave it for later.")
 
 
 def arc_note(arc: Arc) -> str:

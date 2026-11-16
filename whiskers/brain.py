@@ -21,7 +21,7 @@ from .db import (
     retold, same_thing,
 )
 from .llm import CHORES, ChatResult, LLMClient, LLMError, parse_json
-from .moods import ARC_BEATS, ARC_LIFETIME, ARCS, Arc, arc_note, rhythm_day, wants_note
+from .moods import ARC_BEATS, ARC_LIFETIME, ARCS, Arc, arc_note, fixation_note, rhythm_day, wants_note
 from .prompts import (
     PRONOUNS, SCENE_LIMIT, SUMMARY_SCHEMA, journal_from_lines, load_personality, parse_journal, prefill_messages,
     reflection_messages, reflection_schema, reply_messages, reply_schema, reply_system_prompt, summary_messages,
@@ -126,6 +126,7 @@ MISCHIEF = {
     "sometimes": MischiefLevel(gap=2 * 3600, chance=1 / 15, nudge=0.2),
     "often": MischiefLevel(gap=40 * 60, chance=1 / 6, nudge=0.35),
 }
+FIXATION_CHANCE = 0.2  # chance that a reply comes with his fixation of the moment (moods.fixation_note); more often and he keeps walking off from people
 ARC_CHANCE = 0.5  # chance that something he starts on his own is a game that carries on (moods.ARCS) rather than a one-off
 # Things Whiskers might start on his own, with the words that show he's done one lately. One is picked at
 # random each time, skipping any he did recently, so a quiet channel doesn't get the same antic over and over.
@@ -757,9 +758,10 @@ class Brain:
     def context_notes(self, owner_id: int, profiles: list[Profile], memories: list[Memory], scene: str | None = None,
                       repeating: list[str] | None = None, news: list[str] | None = None,
                       now: float | None = None, quiet: bool = False, mischief: str = "", doing: str = "",
-                      opening: str = "", left: str = "", wants: str = "", game: str = "") -> list[str]:
+                      opening: str = "", left: str = "", wants: str = "", game: str = "",
+                      fixation: str = "") -> list[str]:
         """What Whiskers knows going into its next reply: who's around, what it remembers, where things stand.
-        None of it depends on the next message, so it can be read ahead of time."""
+        None of it depends on the next message, so it can be read ahead of time. The fixation goes last, because it comes and goes between replies and everything after a note that changes has to be read again."""
         now = time.time() if now is None else now
         part, local = self._part_of_day(now)
         notes = [f"It's {local:%A} {part}."]
@@ -796,6 +798,8 @@ class Brain:
             notes.append(f"You're in a mischievous mood: react to what just happened first, then add some trouble of "
                          f"your own ({mischief}, perhaps), unless someone is sad, it's a serious moment or you're busy "
                          "with a toy.")
+        if fixation:
+            notes.append(fixation)
         return notes
 
     def reply_note(self, msg: Incoming, kind: str, can_speak: bool = False, others: list[str] | None = None,
@@ -1091,14 +1095,15 @@ class Brain:
         # Now and then Whiskers starts something himself instead of only answering (/whiskers mischief).
         level = MISCHIEF.get((await self.db.guild_settings(guild_id)).mischief) if guild_id else None
         mischief = self.mischief_idea(own) if level and self.rng.random() < level.nudge else ""
-        # His mood and fixation hold for a whole part of the day, and a game he started only shows once it has begun.
+        # His mood and fixation hold for a whole part of the day, but only some replies bring up the fixation, and a game he started only shows once it has begun.
         part, local = self._part_of_day(time.time())
         wants = wants_note(guild_id, rhythm_day(local), part) if level else ""
+        fixation = fixation_note(guild_id, rhythm_day(local), part) if level and self.rng.random() < FIXATION_CHANCE else ""
         game = self.active_arc(channel_id)
         playing = arc_note(game[0]) if level and game and game[1] <= ARC_BEATS else ""
         notes = self.context_notes(owner_id, profiles, memories, scene, repeating, news, quiet=quiet,
                                    mischief=mischief, doing=doing, opening=opening, left=left, wants=wants,
-                                   game=playing)
+                                   game=playing, fixation=fixation)
         return notes, {p.user_id for p in profiles}, {m.id for m in memories}
 
     def _still_fits(self, prepared: Prepared, rows: list[StoredMessage], system: str, now: float) -> bool:

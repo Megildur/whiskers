@@ -5,9 +5,9 @@ import time
 from contextlib import asynccontextmanager
 
 from test_brain import EagerRandom, SilentRandom, brain_with, incoming
-from whiskers.brain import ARC_BEATS, MISCHIEF_QUIET
+from whiskers.brain import ARC_BEATS, FIXATION_CHANCE, MISCHIEF_QUIET
 from whiskers.db import GuildSettings
-from whiskers.moods import ARCS, MOODS, wants_note
+from whiskers.moods import ARCS, FIXATIONS, MOODS, fixation_note, rhythm, wants_note
 
 
 def test_his_mood_holds_for_a_part_of_the_day_and_moves_with_it():
@@ -16,6 +16,41 @@ def test_his_mood_holds_for_a_part_of_the_day_and_moves_with_it():
     assert len(moods) == len(MOODS)
     assert "mind of your own" in wants_note(1, 100, "night")
     assert len({wants_note(1, day, "evening") for day in range(40)}) > 1  # not the same every day
+
+
+def test_the_fixation_is_its_own_note_that_gives_way_to_what_people_are_doing():
+    fixation = rhythm(1, 100, "evening")[1]
+    assert fixation in FIXATIONS and fixation in fixation_note(1, 100, "evening")
+    assert fixation not in wants_note(1, 100, "evening")  # the mood note is in every reply, the fixation only in some
+    assert fixation_note(1, 100, "evening") == fixation_note(1, 100, "evening")
+    assert "petting, feeding, playing with or calling you" in fixation_note(1, 100, "evening")
+    assert "react to what they just did first" in wants_note(1, 100, "evening")
+
+
+def test_only_some_replies_bring_up_the_fixation_and_it_comes_last(cfg, tmp_path):
+    async def go():
+        brain = brain_with(cfg, tmp_path, "")
+        await brain.db.connect()
+        fixation = fixation_note(1, *_day_and_part(brain))
+        assert 0 < FIXATION_CHANCE < 0.5  # SilentRandom's 0.5 never fires it, EagerRandom's 0 always does
+        brain.rng = SilentRandom()
+        notes, _, _ = await brain._context(1, 10, [], 1, 0, [])
+        assert any("Your own mood" in n for n in notes) and fixation not in notes
+        brain.rng = EagerRandom()
+        notes, _, _ = await brain._context(1, 10, [], 1, 0, [])
+        assert notes[-1] == fixation  # last, so leaving it out only changes the end of what the model reads
+        await brain.db.update_guild_settings(1, mischief="off")
+        notes, _, _ = await brain._context(1, 10, [], 1, 0, [])
+        assert fixation not in notes
+        await brain.db.close()
+
+    asyncio.run(go())
+
+
+def _day_and_part(brain):
+    from whiskers.moods import rhythm_day
+    part, local = brain._part_of_day(time.time())
+    return rhythm_day(local), part
 
 
 def test_a_game_he_starts_carries_on_for_a_few_messages_then_fades(cfg, tmp_path):
