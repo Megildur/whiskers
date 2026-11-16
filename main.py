@@ -23,6 +23,8 @@ def sync_with_git() -> None:
     leaves hand-deleted files missing. A hard reset to the branch on GitHub fixes both. Files git doesn't
     track (.env, data/, models/, engine/) are never touched. This runs before the bot's own code is
     imported, so it can repair even a broken copy of it.
+
+    The host says which branch to run in its BRANCH variable. If this copy is on another one (the host was switched from one branch to another, and its startup `git pull` only merges into the branch it was on), it moves to that branch first, because resetting to the old branch's upstream would undo the update.
     """
     try:
         from dotenv import dotenv_values
@@ -41,6 +43,13 @@ def sync_with_git() -> None:
         if fetched.returncode != 0:
             print(f"[update] Couldn't reach GitHub, starting with the code already here: {fetched.stderr.strip()}")
             return
+        wanted = os.getenv("BRANCH", "").strip()
+        if wanted and git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() != wanted:
+            switched = git("checkout", "-q", "-B", wanted, f"origin/{wanted}")
+            if switched.returncode != 0:
+                print(f"[update] Couldn't switch to the branch {wanted} from BRANCH: {switched.stderr.strip()}")
+                return
+            print(f"[update] Switched to the branch {wanted}.")
         upstream = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").stdout.strip()
         if not upstream:
             print("[update] This copy isn't following a GitHub branch, so it can't sync.")
