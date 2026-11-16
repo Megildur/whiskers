@@ -569,20 +569,24 @@ class Brain:
         """Think of a reply and hand it to `deliver`, which posts it and returns the new message's ID.
         `react` (message ID, emoji) puts an emoji on the message it answers when Whiskers feels strongly about it.
 
-        The turn is held until the reply is posted, so the next queued reply can see it.
+        The turn is held until the reply is posted, so the next queued reply can see it. "typing..." shows from the moment someone is waiting for an answer, not only once the model starts, so a queue of replies doesn't look like Whiskers ignoring them.
         """
         try:
-            async with self.scheduler.reply_turn():
-                if job.cancelled or self.already_answered(job):
-                    return None
-                job.started = True
-                waited = time.monotonic() - job.queued_at
-                if waited >= 1:
-                    log.info("Answering %s in %s after %.0fs in the queue (%d more waiting).", job.message.author_name,
-                             job.message.channel_id, waited, self.scheduler.pending_replies - 1)
-                posted: list[int | None] = []
-                async with AsyncExitStack() as stack:
+            async with AsyncExitStack() as stack:
+                if job.kind != "mischief":  # something he starts himself can still be cancelled by someone speaking first
                     await stack.enter_async_context(typing())
+                async with self.scheduler.reply_turn():
+                    if job.cancelled or self.already_answered(job):
+                        return None
+                    job.started = True
+                    waited = time.monotonic() - job.queued_at
+                    if waited >= 1:
+                        log.info("Answering %s in %s after %.0fs in the queue (%d more waiting).",
+                                 job.message.author_name, job.message.channel_id, waited,
+                                 self.scheduler.pending_replies - 1)
+                    posted: list[int | None] = []
+                    if job.kind == "mischief":
+                        await stack.enter_async_context(typing())
 
                     async def post(text: str) -> None:
                         await stack.aclose()  # stop "typing..." as the message appears
@@ -590,20 +594,20 @@ class Brain:
 
                     # The message is posted as soon as it's written; compose finishes Whiskers' notes after.
                     text = await self.compose(job.message, job.kind, ready=post, react=react)
-                message_id = posted[0] if posted else None
-                if message_id is not None:
-                    await self.record_own_message(job.message, message_id, text, time.time(),
-                                                  unprompted=job.kind == "mischief", called=job.kind == "direct")
-                    channel = job.message.channel_id
-                    read = max(self._read_upto.get(channel, 0), job.message.message_id)
-                    person = (channel, job.message.author_id)
-                    self._answered_upto[person] = max(self._answered_upto.get(person, 0), read)
-                    if self.scheduler.pending_replies <= 1:  # nobody else is waiting: get the next reply ready
-                        try:
-                            await self.prepare_next(job.message)
-                        except Exception as error:  # only a head start; the next reply works without it
-                            log.warning("Couldn't get the next reply ready: %s", error)
-                return text
+                    message_id = posted[0] if posted else None
+                    if message_id is not None:
+                        await self.record_own_message(job.message, message_id, text, time.time(),
+                                                      unprompted=job.kind == "mischief", called=job.kind == "direct")
+                        channel = job.message.channel_id
+                        read = max(self._read_upto.get(channel, 0), job.message.message_id)
+                        person = (channel, job.message.author_id)
+                        self._answered_upto[person] = max(self._answered_upto.get(person, 0), read)
+                        if self.scheduler.pending_replies <= 1:  # nobody else is waiting: get the next reply ready
+                            try:
+                                await self.prepare_next(job.message)
+                            except Exception as error:  # only a head start; the next reply works without it
+                                log.warning("Couldn't get the next reply ready: %s", error)
+                    return text
         finally:
             if self._jobs.get(job.key) is job:
                 del self._jobs[job.key]
