@@ -79,6 +79,22 @@ def test_a_message_is_one_line_in_the_log_and_a_percent_sign_is_not_a_format_cod
     assert one_line("a\n\nb ") == "a ⏎ b" and len(one_line("x" * 5000)) < 700
 
 
+def test_the_chat_log_has_its_own_logger_so_the_chat_cogs_errors_still_reach_whiskers_log():
+    from whiskers.cogs import chat
+    assert chat.log is not chat_log and chat.log.propagate  # sharing a name once hid every send failure from whiskers.log
+
+
+def test_a_failing_log_entry_never_costs_a_posted_reply_its_place_in_the_chat(cfg, tmp_path, monkeypatch):
+    from whiskers.brain import Brain
+
+    def broken(self, *args, **kwargs):
+        raise RuntimeError("log trouble")
+
+    monkeypatch.setattr(Brain, "_log_reply", broken)
+    posted = play(cfg, tmp_path, {"scene": "s", "reply": "*purrs*", "feeling": "neutral", "about": "", "now": "on the floor"})
+    assert posted == ["*purrs*"]
+
+
 def test_a_simulations_made_up_chat_stays_out_of_the_log(cfg, tmp_path):
     handler = collecting()
     try:

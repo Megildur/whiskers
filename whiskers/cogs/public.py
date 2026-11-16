@@ -80,8 +80,9 @@ class Cat(commands.GroupCog, group_name="cat", group_description="Check in on Wh
         name = self.bot.cfg.bot_name
         if not await ask_to_confirm(interaction, f"Make {name} forget you, your messages and memories that "
                                                  "involve you? The server's debugging chat log, if it keeps one, isn't "
-                                                 "changed: it only holds your recent messages and clears itself as it "
-                                                 "fills up.", "Forget me"):
+                                                 "changed: it still holds your recent messages and the notes about you "
+                                                 "that went into replies, until it clears itself as it fills up.",
+                                                 "Forget me"):
             return
         await self.bot.db.forget_user(interaction.guild_id, interaction.user.id)
         await interaction.edit_original_response(content=f"*{name} looks at you like a stranger.* Done.")

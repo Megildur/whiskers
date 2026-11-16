@@ -328,7 +328,7 @@ class Brain:
         self._unsaved_now: dict[int, str] = {}  # channel -> the "now" note of the reply about to be recorded
         self._restored: set[int] = set()  # channels whose notes were looked up in the database after a restart
         self._raw: dict[int, str] = {}  # channel -> the model's last reply before any filtering, for simulations
-        self._felt: dict[int, tuple[str, str, float, str | None]] = {}  # channel -> last feeling, for simulations
+        self._felt: dict[int, tuple[str, str, float, str | None]] = {}  # channel -> last feeling, for simulations and the chat log
         self._news: dict[tuple[int, int], str] = {}  # (guild, person) -> a change of heart to mention next time
         self._warmed: dict[tuple[int, int], tuple[int, float]] = {}  # (guild, person) -> (day, affection gained)
         self._cooled: dict[tuple[int, int], tuple[int, float]] = {}  # (guild, person) -> (day, affection lost)
@@ -848,7 +848,7 @@ class Brain:
                 f"Join in as a cat would, or do your own cat thing nearby. {feeling}")
 
     def last_feeling(self, channel_id: int) -> tuple[str, str, float, str | None] | None:
-        """(feeling, about, affection now, "chosen"/"dropped"/None) from the last reply here, for simulations."""
+        """(feeling, about, affection now, "chosen"/"dropped"/None) from the last reply here, for simulations (the chat log reads `_felt` itself)."""
         return self._felt.get(channel_id)
 
     def last_raw_reply(self, channel_id: int) -> str:
@@ -985,6 +985,9 @@ class Brain:
                 if text is None:
                     raise
                 log.warning("The model stopped after the reply was posted: %s", error)
+                self._chat("Whiskers %s %s in #%s (%s) with: %s   [the model stopped before it finished its notes]",
+                           "makes trouble for" if kind == "mischief" else "answers", msg.author_name, msg.channel_id,
+                           kind, one_line(text))
                 return text
         finally:
             if not chat.done():
@@ -1036,14 +1039,18 @@ class Brain:
                     reacted = emoji
                 except Exception:  # only an emoji; the reply itself still has to be recorded
                     log.exception("Couldn't react to %s's message", msg.author_name)
-        self._log_reply(msg, kind, notes + after, earlier, since, result.text, text, self._felt.get(msg.channel_id),
-                        reacted, (posted_at or time.monotonic()) - begun, time.monotonic() - begun)
+        try:  # only a record; the reply is already out and still has to be saved
+            self._log_reply(msg, kind, notes + after, earlier, since, result.text, text,
+                            self._felt.get(msg.channel_id), reacted, (posted_at or time.monotonic()) - begun,
+                            time.monotonic() - begun)
+        except Exception:
+            log.exception("Couldn't write the chat log entry for %s's message", msg.author_name)
         return text
 
     def _log_reply(self, msg: Incoming, kind: str, told: list[str], earlier: list[str], since: list[str], raw: str,
                    posted: str, felt: tuple | None, reacted: str, posted_after: float, done_after: float) -> None:
-        """One entry in the chat log for a reply: what he was told, what the model wrote and what went out."""
-        lines = [f"Whiskers answers {msg.author_name} in #{msg.channel_id} ({kind}"
+        """One entry in the chat log for a reply: what he was told, what the model wrote and what was handed to Discord, which doesn't say whether Discord took it (a failed send is in whiskers.log)."""
+        lines = [f"Whiskers {'makes trouble for' if kind == 'mischief' else 'answers'} {msg.author_name} in #{msg.channel_id} ({kind}"
                  + (f", {len(since)} new messages" if len(since) > 1 else "") + ")"]
         if earlier:
             lines.append("  earlier scene notes: " + " | ".join(one_line(scene, 200) for scene in earlier))
@@ -1319,10 +1326,11 @@ class Brain:
             await self.db.add_memory(guild_id, channel_id, summary, involved, rows[-1].created_at)
 
         facts = data.get("facts") if isinstance(data.get("facts"), list) else []
+        said = "; ".join(f"{i.get('person')}: {i.get('fact')}" for i in facts[:10]
+                         if isinstance(i, dict) and i.get("person") and i.get("fact"))
         self._chat("#%s Whiskers writes a memory of the last %d messages: %s%s", channel_id, len(rows),
-                      one_line(summary) if len(summary) >= 12 else "(nothing worth remembering)",
-                      " | facts: " + one_line("; ".join(f"{i.get('person')}: {i.get('fact')}" for i in facts[:10]
-                                                        if isinstance(i, dict)), 400) if facts else "")
+                   one_line(summary) if len(summary) >= 12 else "(nothing worth remembering)",
+                   " | facts: " + one_line(said, 400) if said else "")
         for item in facts[:10]:
             if not isinstance(item, dict):
                 continue
