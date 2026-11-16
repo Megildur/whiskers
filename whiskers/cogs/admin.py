@@ -514,12 +514,15 @@ class Admin(commands.GroupCog, group_name="whiskers", group_description="Set up 
     @memory.command(name="forget", description="Make Whiskers forget everything about a member")
     async def memory_forget(self, interaction: discord.Interaction, member: discord.User) -> None:
         await self.bot.db.forget_user(interaction.guild_id, member.id)
-        await interaction.response.send_message(f"Whiskers forgot everything about {member.mention}.", ephemeral=True)
+        await interaction.response.send_message(f"Whiskers forgot everything about {member.mention}. The debugging chat "
+                                                "log, if it's on, still holds their recent messages until it rolls "
+                                                "over.", ephemeral=True)
 
     @memory.command(name="wipe", description="Make Whiskers forget all chats, memories and people in this server")
     async def memory_wipe(self, interaction: discord.Interaction) -> None:
         if not await ask_to_confirm(interaction, "Wipe all of Whiskers' memories for this server? Its journal "
-                                                 "and settings stay. This can't be undone.", "Wipe"):
+                                                 "and settings stay, and so does its debugging chat log, if it keeps one "
+                                                 "(it clears itself as it fills up). This can't be undone.", "Wipe"):
             return
         await self.bot.db.wipe_memories(interaction.guild_id)
         await interaction.edit_original_response(content="Whiskers' memory of this server is wiped.")

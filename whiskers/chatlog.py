@@ -1,6 +1,6 @@
 """A readable record of what is said in the chat and how Whiskers answers it, in data/chat-log.txt.
 
-It exists so someone debugging him can see the exact chat, what he was told before each reply (his mood, fixation, memories, scene, the game he's in), what the model wrote (its private scene note, feeling and where he is) and what was posted, without having to be in the channel. It is separate from data/whiskers.log, which only says how long each reply took, and it keeps itself small: the file rolls over at 800 KB and only two older files are kept. Turn it off with CHAT_LOG=false.
+It exists so someone debugging him can see the exact chat, what he was told before each reply (his mood, fixation, memories, scene, the game he's in), what the model wrote (its private scene note, feeling and where he is) and what was posted, without having to be in the channel. It is separate from data/whiskers.log, which only says how long each reply took, and it keeps itself small: the file rolls over at 300 KB, which the host's file page opens easily, and only five older files are kept. Turn it off with CHAT_LOG=false.
 """
 import logging
 from logging.handlers import RotatingFileHandler
@@ -9,8 +9,8 @@ from pathlib import Path
 chat_log = logging.getLogger("whiskers.chat")
 chat_log.propagate = False  # the console and whiskers.log stay about timing and errors, not people's messages
 
-LOG_BYTES = 800_000
-LOG_FILES = 2  # older files kept next to the current one: chat-log.txt.1 and chat-log.txt.2
+LOG_BYTES = 300_000
+LOG_FILES = 5  # older files kept next to the current one: chat-log.txt.1 (the newest of them) to chat-log.txt.5
 
 
 def start(data_dir: Path) -> None:
