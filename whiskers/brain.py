@@ -21,7 +21,7 @@ from .db import (
     retold, same_thing,
 )
 from .llm import CHORES, ChatResult, LLMClient, LLMError, parse_json
-from .moods import ARC_BEATS, ARC_LIFETIME, ARCS, Arc, arc_note, wants_note
+from .moods import ARC_BEATS, ARC_LIFETIME, ARCS, Arc, arc_note, rhythm_day, wants_note
 from .prompts import (
     PRONOUNS, SCENE_LIMIT, SUMMARY_SCHEMA, journal_from_lines, load_personality, parse_journal, prefill_messages,
     reflection_messages, reflection_schema, reply_messages, reply_schema, reply_system_prompt, summary_messages,
@@ -349,6 +349,7 @@ class Brain:
         self._mischief_at: dict[int, float] = {}  # channel -> when Whiskers last tried starting something there
         # channel -> (the game he started, his messages left in it, when it started); in memory only, so a restart ends it
         self._arcs: dict[int, tuple[Arc, int, float]] = {}
+        self._last_arc: dict[int, str] = {}  # channel -> the key of the last game he started there
         try:
             from zoneinfo import ZoneInfo
 
@@ -580,7 +581,10 @@ class Brain:
             return None
         self._mischief_at[channel_id] = now
         if self.active_arc(channel_id, now) is None and self.rng.random() < ARC_CHANCE:
-            self._arcs[channel_id] = (self.rng.choice(ARCS), ARC_BEATS + 1, now)
+            lately = self._last_arc.get(channel_id)
+            game = self.rng.choice([a for a in ARCS if a.key != lately])  # not the same game twice in a row
+            self._last_arc[channel_id] = game.key
+            self._arcs[channel_id] = (game, ARC_BEATS + 1, now)
         msg = Incoming(last.message_id, guild_id, channel_id, last.author_id, last.author_name, last.content,
                        last.created_at, owner_id=owner_id)
         job = ReplyJob("mischief", msg, (channel_id, 0))
@@ -596,7 +600,6 @@ class Brain:
 
         The turn is held until the reply is posted, so the next queued reply can see it. "typing..." shows from the moment someone is waiting for an answer, not only once the model starts, so a queue of replies doesn't look like Whiskers ignoring them.
         """
-        opened = False
         try:
             async with AsyncExitStack() as stack:
                 if job.kind != "mischief":  # something he starts himself can still be cancelled by someone speaking first
@@ -621,7 +624,6 @@ class Brain:
                     # The message is posted as soon as it's written; compose finishes Whiskers' notes after.
                     text = await self.compose(job.message, job.kind, ready=post, react=react)
                     message_id = posted[0] if posted else None
-                    opened = message_id is not None
                     if message_id is not None:
                         await self.record_own_message(job.message, message_id, text, time.time(),
                                                       unprompted=job.kind == "mischief", called=job.kind == "direct")
@@ -638,7 +640,7 @@ class Brain:
         finally:
             if self._jobs.get(job.key) is job:
                 del self._jobs[job.key]
-            if job.kind == "mischief" and not opened:
+            if job.kind == "mischief":  # a no-op once the opener is recorded
                 self._drop_unstarted_arc(job.message.channel_id)
 
     def already_answered(self, job: ReplyJob) -> bool:
@@ -902,8 +904,9 @@ class Brain:
                 if user_id not in prepared.people and (profile := await self.db.profile(msg.guild_id, user_id)):
                     after.append(self.person_note(profile, msg.owner_id, now))
             words = keywords(" ".join(r.content for r in newest))
-            after += [self.memory_note(m, now) for m in await self.db.search_memories(msg.guild_id, words, 1)
-                      if m.id not in prepared.memories]
+            if len(prepared.memories) < MEMORIES_IN_NOTES:  # the read-ahead notes already hold as many as a reply may carry
+                after += [self.memory_note(m, now) for m in await self.db.search_memories(msg.guild_id, words, 1)
+                          if m.id not in prepared.memories]
             notes = prepared.notes
         else:
             words = keywords(" ".join([msg.content] + [r.content for r in rows[-4:] if not r.is_self]))
@@ -1090,7 +1093,7 @@ class Brain:
         mischief = self.mischief_idea(own) if level and self.rng.random() < level.nudge else ""
         # His mood and fixation hold for a whole part of the day, and a game he started only shows once it has begun.
         part, local = self._part_of_day(time.time())
-        wants = wants_note(guild_id, local.toordinal(), part) if level else ""
+        wants = wants_note(guild_id, rhythm_day(local), part) if level else ""
         game = self.active_arc(channel_id)
         playing = arc_note(game[0]) if level and game and game[1] <= ARC_BEATS else ""
         notes = self.context_notes(owner_id, profiles, memories, scene, repeating, news, quiet=quiet,
@@ -1101,6 +1104,8 @@ class Brain:
     def _still_fits(self, prepared: Prepared, rows: list[StoredMessage], system: str, now: float) -> bool:
         """True if a reply can start exactly like the prompt that was read ahead of time."""
         count = len(prepared.rows)
+        if any(note.startswith("A game you started") for note in prepared.notes) and self.active_arc(rows[0].channel_id) is None:
+            return False  # the game ran out of time since the notes were read
         return (prepared.system == system and [r.id for r in rows[:count]] == prepared.rows
                 and len(rows) > count and not any(r.is_self for r in rows[count:])
                 and prepared.part_of_day == self._part_of_day(now)[0])

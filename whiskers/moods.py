@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 # What a cat feels like at each time of day. Real cats are most lively around dawn and dusk and doze through the middle of the day.
 MOODS = {
@@ -72,6 +73,11 @@ ARCS = [
 ]
 ARC_BEATS = 3  # his own messages after the one that starts it, in which he keeps it going
 ARC_LIFETIME = 2 * 3600  # an unfinished game is forgotten after this long
+
+
+def rhythm_day(local: datetime) -> int:
+    """The day a part of the day belongs to, for seeding. The night runs from 22:00 to 05:00, so it keeps the date it began on after midnight, and the mood doesn't change halfway through it."""
+    return (local - timedelta(hours=5)).toordinal()
 
 
 def rhythm(guild_id: int, day: int, part: str) -> tuple[str, str]:

@@ -34,3 +34,11 @@ def test_a_summary_that_retells_a_known_memory_is_not_stored(cfg, tmp_path):
         await brain.db.close()
 
     asyncio.run(go())
+
+
+def test_a_longer_new_memory_that_shares_only_names_is_not_retold():
+    assert not retold("Brandon played with Whiskers using a new feather wand, Whiskers caught it for the first time, "
+                      "and Brandon promised to buy him a cat tree.", "Brandon played with Whiskers today.")
+    assert not retold("Brandon gave Whiskers some catnip and Whiskers went wild.", "Brandon gave Whiskers some treats.")
+    assert not retold("Kenobi said he is moving away next week and Whiskers stayed with him.",
+                      "Kenobi played with Whiskers and Whiskers stayed with him.")

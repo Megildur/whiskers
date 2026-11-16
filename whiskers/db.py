@@ -262,10 +262,9 @@ def similar(a: str, b: str) -> bool:
 
 
 def retold(new: str, old: str) -> bool:
-    """Whether a new memory says what an old one already does, in other words: most of the words of the shorter one appear in the other. The model is also told what he remembers, so this only catches what it repeats anyway."""
-    words = [{w for w in re.findall(r"[a-z]{4,}", text.lower())} for text in (new, old)]
-    smaller = min(words, key=len)
-    return len(smaller) >= 5 and len(words[0] & words[1]) / len(smaller) >= 0.8
+    """Whether a new memory says what an old one already does, in other words: most of the new memory's words are already in the old one. A longer new memory that only shares the names and the verb with a short old one adds something, so it isn't retold. The model is also told what he remembers, so this only catches what it repeats anyway."""
+    fresh, known = ({w for w in re.findall(r"[a-z]{4,}", text.lower())} for text in (new, old))
+    return len(fresh) >= 5 and len(fresh & known) / len(fresh) >= 0.8
 
 
 FILLER = frozenset("being getting having with from that this into onto over under about after before their there "
