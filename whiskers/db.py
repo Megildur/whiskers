@@ -261,6 +261,13 @@ def similar(a: str, b: str) -> bool:
     return a == b or a in b or b in a
 
 
+def retold(new: str, old: str) -> bool:
+    """Whether a new memory says what an old one already does, in other words: most of the words of the shorter one appear in the other. The model is also told what he remembers, so this only catches what it repeats anyway."""
+    words = [{w for w in re.findall(r"[a-z]{4,}", text.lower())} for text in (new, old)]
+    smaller = min(words, key=len)
+    return len(smaller) >= 5 and len(words[0] & words[1]) / len(smaller) >= 0.8
+
+
 FILLER = frozenset("being getting having with from that this into onto over under about after before their there "
                    "them they your yours".split())
 

@@ -18,7 +18,7 @@ from typing import AsyncContextManager, Awaitable, Callable
 from .config import Config
 from .db import (
     FEELING_WEIGHT, ChannelRule, Database, Feeling, GuildSettings, Journal, Memory, Profile, StoredMessage, mistreated,
-    same_thing,
+    retold, same_thing,
 )
 from .llm import CHORES, ChatResult, LLMClient, LLMError, parse_json
 from .prompts import (
@@ -89,6 +89,9 @@ SILENCE_RESETS_CONTEXT = 3 * 3600
 # quiet, in case someone picks up from there ("*gets up from the sofa*").
 WHERE_HE_WAS_KEPT = 24 * 3600
 EARLIER_NOTES = 10  # scene notes from before the chat the model sees, so what happened earlier isn't forgotten
+MEMORIES_IN_NOTES = 3  # memories in a reply's notes: the author's newest and the ones that match what's being said
+FACTS_IN_NOTES = 5  # lasting facts about each person in the notes
+REMEMBERED_FOR_SUMMARY = 5  # his newest memories, shown to the memory writer so it doesn't write the same moment twice
 SPEECH_MIN_REFLECTIONS = 5  # journal updates before Whiskers may learn to communicate
 
 # How each reply's "feeling" moves Whiskers' affection for that person (-100 to 100). Hurting Whiskers
@@ -696,7 +699,7 @@ class Brain:
     def person_note(self, profile: Profile, owner_id: int, now: float) -> str:
         line = f"{profile.name}: {relationship(profile.chats, profile.user_id == owner_id, profile.affection, profile.chosen)}."
         if profile.facts:
-            line += " " + "; ".join(profile.facts[-3:]) + "."
+            line += " " + "; ".join(profile.facts[-FACTS_IN_NOTES:]) + "."
         # What he likes and dislikes with them overall, so one moment doesn't outweigh everything before it.
         liked, disliked = likes_and_dislikes(profile.feelings)
         if liked:
@@ -1011,11 +1014,11 @@ class Brain:
                 people.append(row.author_id)
         profiles = [p for uid in people[:3] if (p := await self.db.profile(guild_id, uid))]
         memories: list[Memory] = []
-        for memory in await self.db.memories_about(guild_id, author_id, 2) + \
+        for memory in await self.db.memories_about(guild_id, author_id, 1) + \
                 await self.db.search_memories(guild_id, words, 3):
             if all(m.id != memory.id for m in memories):
                 memories.append(memory)
-        memories = memories[:2]
+        memories = memories[:MEMORIES_IN_NOTES]
         await self._restore_notes(channel_id)
         scene, scene_at = self._scenes.get(channel_id, ("", 0.0))
         if time.time() - scene_at > SILENCE_RESETS_CONTEXT:
@@ -1193,10 +1196,11 @@ class Brain:
         """Turn a chunk of chat into a memory and facts about people. Returns the memory, if one was written."""
         guild_id, channel_id = rows[0].guild_id, rows[0].channel_id
         slot = self.llm.slot_for(CHORES)
+        known = [m.content for m in await self.db.recent_memories(guild_id, REMEMBERED_FOR_SUMMARY)]
         try:
             self.llm.forget_prefix(slot)
             result = await self.llm.chat(
-                summary_messages(self.name, transcript(rows, self.name), self.pronouns), max_tokens=350,
+                summary_messages(self.name, transcript(rows, self.name), self.pronouns, known), max_tokens=350,
                 temperature=0.3, json_schema=SUMMARY_SCHEMA, slot=slot,
             )
         except LLMError as error:
@@ -1210,6 +1214,9 @@ class Brain:
         people = {r.author_name.lower(): r.author_id for r in rows if not r.is_self}
 
         summary = str(data.get("summary") or "").strip()[:500]
+        if len(summary) >= 12 and any(retold(summary, old) for old in known):
+            log.info("Skipped a memory that only retells one he already has: %s", summary)
+            summary = ""
         if len(summary) >= 12:
             involved = [uid for name, uid in people.items() if name in summary.lower()]
             await self.db.add_memory(guild_id, channel_id, summary, involved, rows[-1].created_at)

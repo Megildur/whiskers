@@ -257,17 +257,22 @@ def transcript(rows: list[StoredMessage], name: str, max_chars: int = 6000) -> s
     return text[-max_chars:]
 
 
-def summary_messages(name: str, chat: str, pronouns: dict | None = None) -> list[dict]:
+def summary_messages(name: str, chat: str, pronouns: dict | None = None, remembered: list[str] | None = None) -> list[dict]:
+    """The prompt that turns a chunk of chat into a memory. `remembered` is what he already remembers, so the same moment isn't written down again with new words."""
     p = pronouns or PRONOUNS["boy"]
+    already = ""
+    if remembered:
+        lines = "\n".join(f"- {m}" for m in remembered)
+        already = f"\nAlready remembered (don't write these down again, only what's new since):\n{lines}\n"
     return [
         {"role": "system", "content": f"You keep the diary of {name}, a {p['gender']} cat ({p['he']}/{p['him']}) "
                                       "who lives in a Discord server. "
                                       "You read chat logs and write down what's worth remembering."},
         {"role": "user", "content": f"""Chat log:
 {chat}
-
+{already}
 Write JSON with:
-- "summary": one or two sentences in the past tense about what happened, naming the people involved. Focus on anything involving {name}. Use an empty string if nothing worth remembering happened.
+- "summary": one or two sentences in the past tense about what happened, naming the people involved. Focus on moments that would matter later: something new {name} did or learned, a game or running joke, a promise, a change in how someone treats {name}. Skip people testing, fixing or discussing {name} as a program, and anything that was only repeating a moment already remembered. Use an empty string if nothing worth remembering happened.
 - "facts": lasting facts about specific people in this log, such as their pets, job, hobbies, likes, nicknames, or how they treat {name}. Use each person's name exactly as written in the log. Skip guesses and small talk. Use an empty list if there are none."""},
     ]
 
