@@ -87,6 +87,10 @@ def test_repeated_actions_ignores_the_toy_and_the_people_in_the_scene():
               "*drops the wand, then slowly pounces on it again under the couch*"]
     assert repeated_actions(recent, ignore={"General Kenobi"}, times=3) == ["pounces"]
     assert repeated_actions(["*looks up*", "*sniffs, then looks back*", "*looks over*"], times=3) == ["looks"]
+    assert repeated_actions(["*bats the yarn, and then chases it*"] * 3, times=3) == ["bats", "chases"]
+    assert repeated_actions(["*stares. blinks.*"] * 3, times=3) == ["stares", "blinks"]
+    assert repeated_actions(["*pounces, wand flying*"] * 3, times=3) == ["pounces"]  # the wand isn't something he does
+    assert repeated_actions(["*naps, then Socks arrives*"] * 3, ignore={"Captain Socks"}, times=3) == ["naps"]
 
 
 def test_person_name_turns_decorated_display_names_into_names():

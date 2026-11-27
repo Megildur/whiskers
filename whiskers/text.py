@@ -430,8 +430,8 @@ def _stem(word: str) -> str:
     return word
 
 
-# The word that starts each action in one of Whiskers' messages: at the start, after an asterisk or a comma, or after "then", "and" and the like, past an adverb ("then slowly pads").
-ACTION_VERB = re.compile(r"(?:^|[,;*]|\b(?:then|and|before|while|until|or)\b)(?:\s*\b(?:then|and)\b)?\s*(?:[a-z]+ly\s+)?"
+# The word that starts each action in one of Whiskers' messages: at the start, after an asterisk, a comma or a full stop, or after "then", "and" and the like ("and then"), past an adverb ("then slowly pads").
+ACTION_VERB = re.compile(r"(?:^|[,;.*]|\b(?:then|and|before|while|until|or)\b)(?:\s*\b(?:then|and)\b)*\s*(?:[a-z]+ly\s+)?"
                          r"([a-z]{4,})", re.I)
 
 
