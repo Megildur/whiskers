@@ -37,7 +37,7 @@ from .text import (
 log = logging.getLogger("whiskers.brain")
 
 CAT_WORDS = re.compile(
-    r"\b(cats?|kitty|kitties|kittens?|meow\w*|purr\w*|treats?|tuna|fish|catnip|laser|mouse|mice|yarn|zoomies)\b", re.I,
+    r"\b(cats?|kitty|kitties|kittens?|meow\w*|purr\w*|nya+n?|treats?|tuna|fish|catnip|laser|mouse|mice|yarn|zoomies)\b", re.I,
 )
 # Emoji Whiskers reacts with, by what a message is about, and the chance of reacting to each.
 INSULT = r"(ugly|stupid|dumb|worst|annoying|mid|fat)"
@@ -163,10 +163,10 @@ MISCHIEF_IGNORED = 20 * 60  # nobody said anything this long after one: the next
 FOLLOW_UP_WINDOW = 90  # seconds after Whiskers answered someone who called him...
 FOLLOW_UP_CHANCE = 0.5  # ...that their next message, if it isn't for someone else, gets an answer too
 ROOM_WINDOW = 5 * 60  # someone who wrote in a channel within this is still around
+JUST_SPOKE = 2 * 60  # a message this soon after Whiskers' own, with nobody in between, is about what he just did
 # Roleplay that sets a scene even without naming Whiskers: an action in *asterisks* or _underscores_, or
 # someone narrating what they do ("I put him in the tub").
 ROLEPLAY = re.compile(r"\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w)|^\s*(i|we)\s+\w+.*\b(him|his|her|the cat|kitty)\b", re.I)
-YOU = re.compile(r"\b(you|your|you're|u|ur|ya)\b", re.I)
 
 
 @dataclass
@@ -311,6 +311,9 @@ class Brain:
         self.pronouns = PRONOUNS[cfg.cat_gender]
         self.user_id = 0  # the bot's Discord ID, set once logged in
         self._name_pattern = re.compile(rf"\b{re.escape(cfg.bot_name)}\b", re.I)
+        # Talking about Whiskers to someone else ("lol milo is spoiling him"), not to him.
+        self._about_him = re.compile(rf"\b({self.pronouns['he']}|{self.pronouns['him']}|{self.pronouns['his']}|"
+                                     rf"{self.pronouns['he']}'s|the cat)\b", re.I)
         cat = rf"(cat|kitty|bot|{re.escape(cfg.bot_name)})"
         name_calling = rf"\b{INSULT}\b.{{0,20}}\b{cat}\b|\b{cat}\b.{{0,20}}\b{INSULT}\b"
         self._name_calling = re.compile(name_calling, re.I)  # mean, unlike "bad kitty" for knocking a glass over
@@ -484,8 +487,9 @@ class Brain:
             return False
         if not self.others_here(msg.channel_id, msg.author_id, now):
             return False  # only one person here: they're talking to Whiskers
-        if self._last_author.get(msg.channel_id) == self.user_id and YOU.search(text):
-            return False  # "you" straight after Whiskers' own message
+        if (self._last_author.get(msg.channel_id) == self.user_id and now - self._last_spoke.get(msg.channel_id, 0) < JUST_SPOKE
+                and not self._about_him.search(text)):
+            return False  # straight after Whiskers' own message, said to him: "Judas" when he picked someone else
         return True
 
     def _pick_reaction(self, msg: Incoming, now: float, fondness: float = 1.0, scale: float = 1.0) -> str | None:
@@ -628,7 +632,10 @@ class Brain:
 
                     async def post(text: str) -> None:
                         await stack.aclose()  # stop "typing..." as the message appears
-                        posted.append(await deliver(text))
+                        message_id = await deliver(text)
+                        posted.append(message_id)
+                        if message_id is not None:
+                            self.mark_posted(job.message.channel_id, message_id, time.time())
 
                     # The message is posted as soon as it's written; compose finishes Whiskers' notes after.
                     text = await self.compose(job.message, job.kind, ready=post, react=react)
@@ -673,18 +680,23 @@ class Brain:
                                   scene=self._unsaved_scene.pop(msg.channel_id, ""),
                                   now=self._unsaved_now.pop(msg.channel_id, ""))
         now = time.time()
-        self._last_spoke[msg.channel_id] = now
+        self.mark_posted(msg.channel_id, message_id, created_at)
         if called:
             self._follow_up[(msg.channel_id, msg.author_id)] = now
-        self._last_message[msg.channel_id] = message_id
         self._last_own[msg.channel_id] = message_id
-        self._last_author[msg.channel_id] = self.user_id
         self._last_answered[(msg.channel_id, msg.author_id)] = message_id
         if msg.channel_id in self._arcs:  # each of his messages uses one up, so a game fades instead of running on
             arc, left, started = self._arcs[msg.channel_id]
             self._arcs[msg.channel_id] = (arc, left - 1, started)
         if msg.guild_id:
             await self.db.count_cat_message(msg.guild_id)
+
+    def mark_posted(self, channel_id: int, message_id: int, at: float) -> None:
+        """Whiskers' message is the channel's newest from the moment it's out, not from when the model has finished its notes about 15 seconds later: until then, someone answering it ("Judas", "nya nya nya") looked like people talking to each other and got no reply. A message someone sent meanwhile stays the newest."""
+        self._last_spoke[channel_id] = max(self._last_spoke.get(channel_id, 0.0), at)
+        if message_id >= self._last_message.get(channel_id, 0):
+            self._last_message[channel_id] = message_id
+            self._last_author[channel_id] = self.user_id
 
     # ---- writing a reply ----
 
