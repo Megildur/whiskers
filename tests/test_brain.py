@@ -171,12 +171,14 @@ def test_people_talking_to_each_other_at_home_get_no_reply(cfg):
     assert home("whiskers come here") == "home"
     assert home("Nya nya nya 😼") == "home"
     brain._last_author[10] = 99
-    brain._last_spoke[10] = 700.0
-    assert home("Judas") is None  # Whiskers spoke five minutes ago: this is between people
     brain._last_spoke[10] = 960.0
-    assert home("Judas") == "home"  # straight after Whiskers' own message
+    assert home("Judas") is None  # he hasn't answered user2 lately: they're talking to the others
+    brain._answered_at[(10, 2)] = 900.0
+    assert home("Judas") == "home"  # straight after Whiskers' own message, from someone he's playing with
     assert home("are you hungry?") == "home"
     assert home("lol milo is spoiling him") is None  # about him, said to someone else
+    brain._last_spoke[10] = 700.0
+    assert home("Judas") is None  # Whiskers spoke five minutes ago: this is between people
     brain._room[10] = {3: ("General Kenobi", 600.0), 2: ("user2", 995.0)}  # Kenobi left a while ago
     assert home("eh maybe") == "home"
 
@@ -190,6 +192,38 @@ def test_his_message_counts_as_the_newest_once_posted_unless_someone_wrote_after
     brain._last_message[10], brain._last_author[10] = 70, 3  # someone answers before the notes are done
     brain.mark_posted(10, 60, 990.0)  # the reply is recorded afterwards
     assert (brain._last_message[10], brain._last_author[10], brain._last_spoke[10]) == (70, 3, 1000.0)
+
+
+def test_posting_a_reply_marks_him_as_the_last_to_speak_before_it_is_recorded(cfg, tmp_path):
+    import asyncio
+    import json
+    from contextlib import asynccontextmanager
+
+    async def go():
+        brain = brain_with(cfg, tmp_path, json.dumps({"reply": "*purrs*", "scene": "s", "feeling": "liked",
+                                                      "about": "petting", "now": "on the couch"}))
+        brain.user_id = 99
+        await brain.db.connect()
+
+        async def not_recorded(*args, **kwargs):  # recording comes after the notes; only posting counts here
+            pass
+
+        brain.record_own_message = not_recorded
+        msg = incoming("*pets*", author=8, message_id=700)
+        job = brain.submit((await brain.observe(msg, GuildSettings(), 0, home=True)).reply, msg)
+
+        async def deliver(text):
+            return 701
+
+        @asynccontextmanager
+        async def typing():
+            yield
+
+        await brain.respond(job, typing, deliver)
+        assert brain._last_author[10] == 99 and brain._last_message[10] == 701 and (10, 8) in brain._answered_at
+        await brain.db.close()
+
+    asyncio.run(go())
 
 
 # ---- queueing ----
