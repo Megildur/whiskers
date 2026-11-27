@@ -78,6 +78,17 @@ def test_repeated_actions_finds_what_whiskers_keeps_doing():
     assert repeated_actions(["*zoomies*", "*naps*"]) == []
 
 
+def test_repeated_actions_ignores_the_toy_and_the_people_in_the_scene():
+    from whiskers.text import repeated_actions
+
+    # From the chat log: three wand messages got "you've been repeating yourself (wand, general, kenobi)".
+    recent = ["*pounces at the wand, misses, then twists around to bat at General Kenobi's feathers*",
+              "*prances around with the wand, then pounces on General Kenobi's shoelace*",
+              "*drops the wand, then slowly pounces on it again under the couch*"]
+    assert repeated_actions(recent, ignore={"General Kenobi"}, times=3) == ["pounces"]
+    assert repeated_actions(["*looks up*", "*sniffs, then looks back*", "*looks over*"], times=3) == ["looks"]
+
+
 def test_person_name_turns_decorated_display_names_into_names():
     from whiskers.text import person_name
 
