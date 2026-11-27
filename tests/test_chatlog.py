@@ -26,9 +26,10 @@ def collecting():
     return handler
 
 
-def play(cfg, tmp_path, reply, logs_chat=True, content="Hello whiskers"):
+def play(cfg, tmp_path, reply, logs_chat=True, content="Hello whiskers", reported=(0, 0)):
     async def go():
         brain = brain_with(cfg, tmp_path, json.dumps(reply))
+        brain.llm.reported = reported
         brain.logs_chat = logs_chat
         await brain.db.connect()
         msg = incoming(content, author=8, message_id=700, owner_id=8)
@@ -56,7 +57,7 @@ def test_the_log_shows_the_message_what_he_was_told_what_the_model_wrote_and_wha
     try:
         reply = {"scene": "Brandon said hello; Whiskers greets him", "reply": "*darts over to rub against his legs* MRRP!",
                  "feeling": "liked", "about": "greeting", "now": "on the floor by Brandon"}
-        posted = play(cfg, tmp_path, reply)
+        posted = play(cfg, tmp_path, reply, reported=(120, 2900))
     finally:
         chat_log.removeHandler(handler)
     text = "\n".join(handler.entries)
@@ -66,7 +67,8 @@ def test_the_log_shows_the_message_what_he_was_told_what_the_model_wrote_and_wha
     assert '"scene": "Brandon said hello; Whiskers greets him"' in text  # his private note, as the model wrote it
     assert f"posted: {posted[0]}" in text
     assert "feeling: liked about greeting" in text and "timing: posted after" in text
-    assert re.search(r"timing: .*; read \d+ new prompt tokens \(\d+ cached\), wrote \d+", text)
+    assert re.search(r"timing: posted after [\d.]+s, done after [\d.]+s; read 120 new prompt tokens \(2900 cached\), "
+                     r"wrote 10$", text, re.M)
 
 
 def test_a_message_is_one_line_in_the_log_and_a_percent_sign_is_not_a_format_code(cfg, tmp_path):
@@ -79,6 +81,7 @@ def test_a_message_is_one_line_in_the_log_and_a_percent_sign_is_not_a_format_cod
     said = next(entry for entry in handler.entries if "100% sure" in entry and entry.startswith("#"))
     assert "100% sure ⏎ this is two lines" in said and "\n" not in said
     assert one_line("a\n\nb ") == "a ⏎ b" and len(one_line("x" * 5000)) < 700
+    assert "prompt tokens" not in "\n".join(handler.entries)  # this engine reported none, so none are made up
 
 
 def test_the_chat_log_has_its_own_logger_so_the_chat_cogs_errors_still_reach_whiskers_log():

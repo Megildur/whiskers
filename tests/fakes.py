@@ -13,6 +13,8 @@ class ScriptedLLM(LLMClient):
         engine.ready, engine.chat_slots, engine.chore_slot, engine.starts = True, slots, slots, 1
         super().__init__(cfg=None, engine=engine)
 
+    reported = (0, 0)  # (prompt tokens read, cached) as llama-server would report them; 0 like other servers
+
     async def answer(self, messages: list[dict], kwargs: dict) -> str:
         raise NotImplementedError
 
@@ -23,4 +25,4 @@ class ScriptedLLM(LLMClient):
             if on_text:
                 on_text(text[:end])
             await asyncio.sleep(0)
-        return ChatResult(text, 10, 0.1)
+        return ChatResult(text, 10, 0.1, *self.reported)

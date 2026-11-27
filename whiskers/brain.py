@@ -37,7 +37,7 @@ from .text import (
 log = logging.getLogger("whiskers.brain")
 
 CAT_WORDS = re.compile(
-    r"\b(cats?|kitty|kitties|kittens?|meow\w*|purr\w*|nya+n?|treats?|tuna|fish|catnip|laser|mouse|mice|yarn|zoomies)\b", re.I,
+    r"\b(cats?|kitty|kitties|kittens?|meow\w*|purr\w*|nya\w*|treats?|tuna|fish|catnip|laser|mouse|mice|yarn|zoomies)\b", re.I,
 )
 # Emoji Whiskers reacts with, by what a message is about, and the chance of reacting to each.
 INSULT = r"(ugly|stupid|dumb|worst|annoying|mid|fat)"
@@ -1061,7 +1061,8 @@ class Brain:
             self._log_reply(msg, kind, notes + after, earlier, since, result.text, text,
                             self._felt.get(msg.channel_id), reacted, (posted_at or time.monotonic()) - begun,
                             time.monotonic() - begun, f"read {result.prompt_tokens} new prompt tokens "
-                            f"({result.cached_tokens} cached), wrote {result.tokens}")
+                            f"({result.cached_tokens} cached), wrote {result.tokens}"
+                            if result.prompt_tokens or result.cached_tokens else "")  # only llama-server reports them
         except Exception:
             log.exception("Couldn't write the chat log entry for %s's message", msg.author_name)
         return text

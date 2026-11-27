@@ -169,7 +169,7 @@ def test_people_talking_to_each_other_at_home_get_no_reply(cfg):
     assert home("I put him in the water and grab the shampoo") == "home"
     assert home("good kitty") == "home"
     assert home("whiskers come here") == "home"
-    assert home("Nya nya nya 😼") == "home"
+    assert home("Nya nya nya 😼") == "home" and home("nyanya") == "home"
     brain._last_author[10] = 99
     brain._last_spoke[10] = 960.0
     assert home("Judas") is None  # he hasn't answered user2 lately: they're talking to the others
