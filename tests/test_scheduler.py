@@ -1,6 +1,18 @@
 import asyncio
 
+from whiskers.bot import chore_rules
 from whiskers.scheduler import Scheduler
+
+
+def test_chores_stay_out_of_a_busy_chat():
+    assert chore_rules(30, 0, False) == (False, False, False)  # half a minute's pause: wait
+    assert chore_rules(60, 0, False) == (False, False, True)  # a quiet minute: memories, not the journal
+    assert chore_rules(25, 20 * 60, False) == (False, False, True)  # put off 15 minutes: a 20-second lull will do
+    assert chore_rules(600, 0, False) == (False, True, True)  # ten quiet minutes: the journal too
+    # Put off 20 minutes (the 15 that used to force one): still never taken from someone waiting for a reply.
+    assert chore_rules(0, 20 * 60, True)[0] is False
+    assert chore_rules(0, 61 * 60, True)[0] is False  # an hour, but someone is waiting
+    assert chore_rules(0, 61 * 60, False)[0] is True  # an hour, and nobody is waiting: memories take a turn
 
 
 def test_reply_interrupts_a_background_chore():

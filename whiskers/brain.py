@@ -1267,12 +1267,13 @@ class Brain:
 
     # ---- background chores: memories and growing up ----
 
-    async def next_chore(self) -> Callable[[], Awaitable[object]] | None:
-        cold = await self._cold_slot()
+    async def next_chore(self, journal: bool = True, warm_up: bool = True) -> Callable[[], Awaitable[object]] | None:
+        """The next background chore, or None. `journal` and `warm_up` False leave out updating the journal and warming up a slot (bot.py decides when each may run)."""
+        cold = await self._cold_slot() if warm_up else None
         if cold:
             return lambda: self._warm_up(*cold)
-        # The journal goes before memories: a busy server always has some chat waiting to become memories.
-        due = await self.db.reflection_due(self.cfg.reflect_every, self.cfg.reflect_min_hours * 3600)
+        # The journal goes before memories when it may run: a busy server always has some chat waiting to become memories.
+        due = await self.db.reflection_due(self.cfg.reflect_every, self.cfg.reflect_min_hours * 3600) if journal else []
         if due:
             return lambda: self.reflect(due[0])
         rows = await self.db.summary_batch()
