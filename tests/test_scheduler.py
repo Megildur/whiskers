@@ -15,6 +15,52 @@ def test_chores_stay_out_of_a_busy_chat():
     assert chore_rules(0, 61 * 60, False)[0] is True  # an hour, and nobody is waiting: memories take a turn
 
 
+def test_the_chore_loop_leaves_the_journal_for_a_long_quiet_and_forces_only_memories(monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    import whiskers.bot as bot
+
+    real_sleep = asyncio.sleep
+    clock = {"offset": 0.0}  # the loop's own clock, moved forward to pretend time has passed
+
+    async def quick(_seconds):
+        await real_sleep(0.001)
+
+    monkeypatch.setattr(bot, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + clock["offset"]))
+    monkeypatch.setattr(bot, "asyncio", SimpleNamespace(sleep=quick, CancelledError=asyncio.CancelledError))
+
+    async def go():
+        scheduler = Scheduler()
+        asked, ran = [], []
+
+        async def memories():
+            ran.append(asked[-1])
+
+        async def next_chore(journal=True, warm_up=True):
+            asked.append((journal, warm_up))
+            return memories
+
+        me = SimpleNamespace(db=SimpleNamespace(prune=lambda: real_sleep(0)), engine=SimpleNamespace(ready=True),
+                             scheduler=scheduler, brain=SimpleNamespace(next_chore=next_chore))
+        loop = asyncio.ensure_future(bot.WhiskersBot._chores(me))
+        scheduler.last_reply_at = time.monotonic()  # a chat is going on
+        await real_sleep(0.05)
+        assert ran == [] and set(asked) == {(False, True)}  # nothing starts, and the journal isn't even asked for
+        scheduler.last_reply_at = time.monotonic() - 700  # ten quiet minutes
+        await real_sleep(0.05)
+        assert (True, True) in ran
+        scheduler.last_reply_at = time.monotonic()  # chatting again, for an hour
+        await real_sleep(0.05)
+        asked.clear()
+        clock["offset"] = 61 * 60
+        await real_sleep(0.05)
+        loop.cancel()
+        assert ran[-1] == (False, False)  # the forced turn: memories only, never the journal or a warm-up
+
+    asyncio.run(go())
+
+
 def test_a_forced_chore_steps_aside_for_someone_who_started_waiting_while_it_queued():
     async def go():
         scheduler = Scheduler()
