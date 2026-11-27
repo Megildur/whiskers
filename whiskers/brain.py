@@ -1054,14 +1054,16 @@ class Brain:
         try:  # only a record; the reply is already out and still has to be saved
             self._log_reply(msg, kind, notes + after, earlier, since, result.text, text,
                             self._felt.get(msg.channel_id), reacted, (posted_at or time.monotonic()) - begun,
-                            time.monotonic() - begun)
+                            time.monotonic() - begun, f"read {result.prompt_tokens} new prompt tokens "
+                            f"({result.cached_tokens} cached), wrote {result.tokens}")
         except Exception:
             log.exception("Couldn't write the chat log entry for %s's message", msg.author_name)
         return text
 
     def _log_reply(self, msg: Incoming, kind: str, told: list[str], earlier: list[str], since: list[str], raw: str,
-                   posted: str, felt: tuple | None, reacted: str, posted_after: float, done_after: float) -> None:
-        """One entry in the chat log for a reply: what he was told, what the model wrote and what was handed to Discord, which doesn't say whether Discord took it (a failed send is in whiskers.log)."""
+                   posted: str, felt: tuple | None, reacted: str, posted_after: float, done_after: float,
+                   tokens: str = "") -> None:
+        """One entry in the chat log for a reply: what he was told, what the model wrote and what was handed to Discord, which doesn't say whether Discord took it (a failed send is in whiskers.log). `tokens` says how much of the prompt was read again: a slow reply with thousands of new tokens lost its cache."""
         lines = [f"Whiskers {'makes trouble for' if kind == 'mischief' else 'answers'} {msg.author_name} in #{msg.channel_id} ({kind}"
                  + (f", {len(since)} new messages" if len(since) > 1 else "") + ")"]
         if earlier:
@@ -1077,7 +1079,7 @@ class Brain:
                          + (f"; reacted {reacted}" if reacted else ""))
         elif reacted:
             lines.append(f"  reacted {reacted}")
-        lines.append(f"  timing: posted after {posted_after:.1f}s, done after {done_after:.1f}s")
+        lines.append(f"  timing: posted after {posted_after:.1f}s, done after {done_after:.1f}s" + (f"; {tokens}" if tokens else ""))
         self._chat("\n".join(lines))
 
     def _chat(self, text: str, *args: object) -> None:

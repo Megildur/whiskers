@@ -1,6 +1,6 @@
 """A readable record of what is said in the chat and how Whiskers answers it, in data/chat-log.txt.
 
-It exists so someone debugging him can see the exact chat, what he was told before each reply (his mood, fixation, memories, scene, the game he's in), what the model wrote (its private scene note, feeling and where he is) and what was posted, without having to be in the channel. It is separate from data/whiskers.log, which holds the program's own messages and errors (and a line per reply with its timing), and it keeps itself small: the file rolls over at 300 KB, which the host's file page opens easily, and only five older files are kept. Turn it off with CHAT_LOG=false.
+It exists so someone debugging him can see the exact chat, what he was told before each reply (his mood, fixation, memories, scene, the game he's in), what the model wrote (its private scene note, feeling and where he is), what was posted, and how long it took and how much of the prompt was read again, without having to be in the channel. It is separate from data/whiskers.log, which holds the program's own messages and errors (and a line per reply with its timing), and it keeps itself small: the file rolls over at 300 KB, which the host's file page opens easily, and only five older files are kept. Turn it off with CHAT_LOG=false.
 """
 import logging
 from logging.handlers import RotatingFileHandler

@@ -69,7 +69,7 @@ def sync_with_git() -> None:
 def setup_logging(cfg) -> None:
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     formatter = logging.Formatter("[%(asctime)s] [%(levelname)s] %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S")
-    file_handler = RotatingFileHandler(cfg.data_dir / "whiskers.log", maxBytes=5_000_000, backupCount=3,
+    file_handler = RotatingFileHandler(cfg.data_dir / "whiskers.log", maxBytes=300_000, backupCount=20,
                                        encoding="utf-8")
     console = logging.StreamHandler(sys.stdout)
     root = logging.getLogger()
