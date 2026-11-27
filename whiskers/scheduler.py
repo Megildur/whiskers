@@ -2,7 +2,7 @@
 
 A CPU can only run one generation at full speed, so everything takes turns. Replies to people always
 go first: if a background chore (writing memories, updating the journal) is running when someone
-talks to Whiskers, the chore is cancelled and retried later, and a simulation waits between replies.
+talks to Whiskers, the chore is cancelled and retried later, and a simulation waits between replies. The one exception is writing memories that a busy server has put off for an hour (bot.py), which takes a turn of its own and isn't cancelled, though it still steps aside if someone is already waiting when its turn comes.
 """
 from __future__ import annotations
 
@@ -65,10 +65,11 @@ class Scheduler:
     async def run_chore(self, make_chore: Callable[[], Awaitable[object]], take_turn: bool = False) -> bool:
         """Run a background chore if nothing else is going on. False if skipped or interrupted.
 
-        With `take_turn`, the chore queues for its turn like a reply instead, and replies that come in meanwhile
-        wait for it: for a chore that a busy server has put off for too long."""
+        With `take_turn`, the chore queues for its turn like a reply instead, and replies that come in once it has started wait for it: for a chore that a busy server has put off for too long. It is skipped (False) if a reply is waiting when its turn comes."""
         if take_turn:
             async with self._lock:
+                if self._waiting:
+                    return False  # someone started waiting for a reply while it queued: they go first
                 await make_chore()
             return True
         if self.busy:

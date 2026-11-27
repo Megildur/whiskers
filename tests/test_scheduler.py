@@ -15,6 +15,37 @@ def test_chores_stay_out_of_a_busy_chat():
     assert chore_rules(0, 61 * 60, False)[0] is True  # an hour, and nobody is waiting: memories take a turn
 
 
+def test_a_forced_chore_steps_aside_for_someone_who_started_waiting_while_it_queued():
+    async def go():
+        scheduler = Scheduler()
+        order = []
+
+        async def reply(name, release=None):
+            async with scheduler.reply_turn():
+                order.append(name)
+                if release:
+                    await release.wait()
+
+        async def chore():
+            order.append("chore")
+
+        first_done = asyncio.Event()
+        first = asyncio.create_task(reply("reply1", first_done))
+        await asyncio.sleep(0)  # reply1 holds the turn
+        forced = asyncio.create_task(scheduler.run_chore(chore, take_turn=True))
+        await asyncio.sleep(0)  # the chore queues behind it
+        second = asyncio.create_task(reply("reply2"))
+        await asyncio.sleep(0)  # someone else starts waiting, behind the chore
+        first_done.set()
+        assert await forced is False
+        await asyncio.gather(first, second)
+        assert order == ["reply1", "reply2"]
+        assert await scheduler.run_chore(chore, take_turn=True) is True  # nobody waiting: it runs
+        assert order[-1] == "chore"
+
+    asyncio.run(go())
+
+
 def test_reply_interrupts_a_background_chore():
     async def go():
         scheduler = Scheduler()
