@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import re
 from contextlib import asynccontextmanager
 
 from test_brain import brain_with, incoming
@@ -65,6 +66,7 @@ def test_the_log_shows_the_message_what_he_was_told_what_the_model_wrote_and_wha
     assert '"scene": "Brandon said hello; Whiskers greets him"' in text  # his private note, as the model wrote it
     assert f"posted: {posted[0]}" in text
     assert "feeling: liked about greeting" in text and "timing: posted after" in text
+    assert re.search(r"timing: .*; read \d+ new prompt tokens \(\d+ cached\), wrote \d+", text)
 
 
 def test_a_message_is_one_line_in_the_log_and_a_percent_sign_is_not_a_format_code(cfg, tmp_path):

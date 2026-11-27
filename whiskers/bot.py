@@ -23,11 +23,22 @@ from .scheduler import Scheduler
 log = logging.getLogger("whiskers")
 
 EXTENSIONS = ("whiskers.cogs.chat", "whiskers.cogs.admin", "whiskers.cogs.public")
-# Chores (writing memories, updating the journal) wait for a quiet moment, and anyone talking to Whiskers
-# interrupts them. A very active server may never have one, so after this long a chore takes its turn in the
-# reply queue instead, and replies wait a couple of minutes for it.
+# Chores (writing memories, updating the journal) wait for a quiet moment, and anyone talking to Whiskers interrupts them. One that has been put off for a while starts in a shorter lull, still interruptible. Only writing memories ever takes a turn in the reply queue, after an hour of being put off and only while nobody is waiting: one that did so after 15 minutes left someone waiting four minutes in the middle of a chat.
 CHORE_AFTER_QUIET = 60  # seconds without a reply before a chore starts: sooner, and the next message often stops it
-CHORE_MAX_WAIT = 15 * 60
+CHORE_OVERDUE = 15 * 60  # put off this long, a chore starts after CHORE_SHORT_QUIET instead
+CHORE_SHORT_QUIET = 20
+# The journal changes Whiskers' whole prompt, so the next reply reads all of it again (two minutes or more on a CPU) unless the slots are warmed up first: it waits for a long quiet, which leaves time for that.
+JOURNAL_AFTER_QUIET = 10 * 60
+CHORE_FORCE_AFTER = 60 * 60
+
+
+def chore_rules(idle: float, put_off: float, busy: bool) -> tuple[bool, bool, bool]:
+    """What the chore loop may do, given how long since the last reply, how long the chores due have been put off and whether anyone is waiting: (a memory chore takes its turn now, the journal may be updated, a chore may start)."""
+    force = put_off > CHORE_FORCE_AFTER and not busy
+    start = idle >= (CHORE_SHORT_QUIET if put_off > CHORE_OVERDUE else CHORE_AFTER_QUIET)
+    return force, idle >= JOURNAL_AFTER_QUIET, start
+
+
 CAT_ACTIVITIES = [
     "chasing a laser dot", "napping in a sunbeam", "knocking things off the table", "staring at the wall",
     "guarding the treat drawer", "batting at a string", "sitting in a box", "judging everyone",
@@ -123,19 +134,24 @@ class WhiskersBot(commands.Bot):
                     last_prune = time.monotonic()
                 if not self.engine.ready:
                     continue
-                chore = await self.brain.next_chore()
+                put_off = time.monotonic() - waiting_since if waiting_since else 0.0
+                force, journal, start = chore_rules(self.scheduler.idle_for(), put_off, self.scheduler.busy)
+                if force:
+                    chore = await self.brain.next_chore(journal=False, warm_up=False)
+                    if chore is not None:
+                        log.info("Whiskers has been too busy to write memories for %.0f minutes, so it takes its "
+                                 "turn now.", put_off / 60)
+                        if await self.scheduler.run_chore(chore, take_turn=True):
+                            waiting_since = None
+                        continue
+                chore = await self.brain.next_chore(journal=journal)
                 if chore is None:
                     waiting_since = None
                     continue
                 waiting_since = waiting_since or time.monotonic()
-                if time.monotonic() - waiting_since > CHORE_MAX_WAIT:
-                    log.info("Whiskers has been too busy for his background chores for %.0f minutes, so one takes "
-                             "its turn now.", (time.monotonic() - waiting_since) / 60)
-                    done = await self.scheduler.run_chore(chore, take_turn=True)
-                elif self.scheduler.idle_for() >= CHORE_AFTER_QUIET:
-                    done = await self.scheduler.run_chore(chore)
-                else:
+                if not start:
                     continue
+                done = await self.scheduler.run_chore(chore)
                 if done:
                     waiting_since = None
             except asyncio.CancelledError:

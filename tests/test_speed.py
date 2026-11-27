@@ -111,6 +111,11 @@ def test_slots_are_warmed_up_while_idle_and_again_when_the_journal_changes(cfg, 
         assert await brain.next_chore() is None
 
         await brain.db.set_journal(1, "- I'm Whiskers.\n- I love Brandon.", "test")
+        assert await brain.next_chore(warm_up=False) is None  # a forced turn is only ever for memories
+        for _ in range(cfg.reflect_every):
+            await brain.db.count_cat_message(1)
+        await brain.db.conn.execute("UPDATE journal SET reflected_at = 0")
+        assert await brain.next_chore(journal=False, warm_up=False) is None  # the journal waits for a long quiet
         chore = await brain.next_chore()
         await chore()
         assert "I love Brandon" in llm.calls[-1][0][0]["content"]

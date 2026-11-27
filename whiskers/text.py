@@ -430,16 +430,24 @@ def _stem(word: str) -> str:
     return word
 
 
-def repeated_actions(messages: list[str], ignore: set[str] = frozenset(), limit: int = 4, times: int = 2) -> list[str]:
-    """Words Whiskers keeps using, in at least `times` of its recent messages, like "nuzzles" and "tilts".
+# The word that starts each action in one of Whiskers' messages: at the start, after an asterisk or a comma, or after "then", "and" and the like, past an adverb ("then slowly pads").
+ACTION_VERB = re.compile(r"(?:^|[,;*]|\b(?:then|and|before|while|until|or)\b)(?:\s*\b(?:then|and)\b)?\s*(?:[a-z]+ly\s+)?"
+                         r"([a-z]{4,})", re.I)
 
-    Sounds don't count: a happy cat purrs again, and that's fine."""
+
+def repeated_actions(messages: list[str], ignore: set[str] = frozenset(), limit: int = 4, times: int = 2) -> list[str]:
+    """Things Whiskers keeps doing, in at least `times` of its recent messages, like "nuzzles" and "tilts".
+
+    Only the verb that starts each action counts ("*looks up, then pounces*"), never the toy, place or person it's about, which a scene rightly keeps coming back to: told he was repeating "wand", he dropped the wand he was playing with. Sounds don't count either: a happy cat purrs again, and that's fine."""
     counts: dict[str, int] = {}
     shown: dict[str, str] = {}
-    ignored = {w.lower() for w in ignore}
+    ignored = {word for name in ignore for word in re.findall(r"[a-z]+", name.lower())}  # "General Kenobi" is two words
     for message in messages:
         seen = set()
-        for word in re.findall(r"[a-z]{3,}", message.lower()):
+        for match in ACTION_VERB.finditer(message):
+            word = match.group(1).lower()
+            if not word.endswith("s") or word.endswith("ss"):
+                continue  # his actions are written "looks", "pounces"; anything else is the thing he does it to
             if word in ACTION_FILLER or word in ignored or is_cat_sound(word) or SOUND_WORD.match(word):
                 continue
             stem = _stem(word)
