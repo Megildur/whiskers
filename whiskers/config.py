@@ -192,7 +192,7 @@ def load_config() -> Config:
         model_url=_str("MODEL_URL"),
         model_path=_str("MODEL_PATH"),
         hf_token=_str("HF_TOKEN"),
-        llama_cpp_version=_str("LLAMA_CPP_VERSION", "b11696"),
+        llama_cpp_version=_str("LLAMA_CPP_VERSION", "b12814"),
         llama_server_path=_str("LLAMA_SERVER_PATH"),
         llm_threads=_int("LLM_THREADS", 0),
         llm_context=_int("LLM_CONTEXT", 8192),
