@@ -5,6 +5,7 @@ import errno
 import gzip
 import logging
 import socket
+import ssl
 import sys
 import time
 from pathlib import Path
@@ -77,7 +78,13 @@ def test_errors_waiting_can_fix_are_told_apart_from_bugs_and_settings():
     not_transient = [
         discord.LoginFailure("bad token"), discord.PrivilegedIntentsRequired(None), http_error(400), http_error(403),
         http_error(404), closed(4004), closed(4014), aiohttp.ClientResponseError(None, (), status=404),
-        aiohttp.InvalidURL("x"), FileNotFoundError(2, "no such file"), PermissionError(13, "denied"), ValueError("bug"),
+        aiohttp.InvalidURL("x"),
+        aiohttp.ClientConnectorCertificateError(
+            aiohttp.client_reqrep.ConnectionKey("discord.com", 443, True, True, None, None, None),
+            ssl.SSLCertVerificationError(1, "certificate verify failed"),
+        ),
+        aiohttp.ServerFingerprintMismatch(b"a", b"b", "discord.com", 443),
+        FileNotFoundError(2, "no such file"), PermissionError(13, "denied"), ValueError("bug"),
         KeyError("bug"), asyncio.CancelledError(), KeyboardInterrupt(), SystemExit(1), EngineError("MODEL_PATH missing"),
         LLMError("HTTP 400: bad request"),
     ]
@@ -170,6 +177,27 @@ def test_the_filter_goes_on_the_root_handlers_once():
     assert sum(isinstance(f, R.OutageLogFilter) for f in handler.filters) == 1
 
 
+def test_one_suppressed_record_across_multiple_handlers_is_counted_once():
+    # main.setup_logging attaches both a file handler and a console handler to root; one error must count once, not twice.
+    class Sink(logging.Handler):
+        def emit(self, record):
+            pass
+
+    first, second = Sink(), Sink()
+    R.install_outage_log_filter([first, second])
+    logger = logging.getLogger("discord.client.test_two_handlers")
+    logger.propagate = False
+    logger.handlers[:] = [first, second]
+    try:
+        try:
+            raise aiohttp.ClientConnectionError("down")
+        except aiohttp.ClientError:
+            logger.exception("Attempting a reconnect in %.2fs", 1.0)
+        assert R.tracker("network").failures == 1
+    finally:
+        logger.handlers.clear()
+
+
 # ---- starting and stopping ----
 
 class FakeBot:
@@ -226,6 +254,50 @@ def test_a_start_during_an_outage_waits_and_logs_in_once_it_is_back(caplog, monk
     assert len(outage_lines(caplog, "Outage: Discord can't be reached")) == 1
     assert len(outage_lines(caplog, "Outage over: Discord")) == 1
     assert not [r for r in caplog.records if r.exc_info]
+
+
+def test_real_discord_client_retries_login_without_reusing_closed_connector(monkeypatch):
+    async def no_wait(delay, stop=None):
+        return False
+
+    monkeypatch.setattr(R, "sleep_or_stop", no_wait)
+
+    async def go():
+        client = discord.Client(intents=discord.Intents.none())
+        try:
+            orig_request = client.http.request
+            calls = 0
+
+            async def flaky_request(route, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    raise OSError(errno.ENETUNREACH, "Network is unreachable")
+                if client.http._HTTPClient__session.closed:
+                    raise RuntimeError("Session is closed")
+                if route.path == "/users/@me":
+                    return {"id": "1", "username": "bot", "discriminator": "0", "avatar": None, "bot": True}
+                if route.path == "/oauth2/applications/@me":
+                    return {
+                        "id": "1", "name": "bot", "icon": None, "description": "",
+                        "bot_public": True, "bot_require_code_grant": False, "verify_key": "0",
+                        "owner": {"id": "2", "username": "owner", "discriminator": "0", "avatar": None}, "flags": 0,
+                    }
+                return await orig_request(route, **kwargs)
+
+            client.http.request = flaky_request
+            connected = []
+
+            async def fake_connect(*, reconnect=True):
+                connected.append(reconnect)
+
+            client.connect = fake_connect
+            await R.start_with_retry(client, "fake-token", asyncio.Event(), backoff=R.Backoff(rand=lambda: 1.0))
+            assert connected == [True] and calls >= 2
+        finally:
+            await client.close()
+
+    asyncio.run(go())
 
 
 @pytest.mark.parametrize("error", [discord.LoginFailure("bad token"), discord.PrivilegedIntentsRequired(None), ValueError("bug")])
