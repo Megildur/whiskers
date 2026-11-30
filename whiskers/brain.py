@@ -23,6 +23,7 @@ from .db import (
 from .llm import CHORES, ChatResult, LLMClient, LLMError, parse_json
 from .chatlog import chat_log, one_line
 from .moods import ARC_BEATS, ARC_LIFETIME, ARCS, Arc, arc_note, fixation_note, rhythm_day, wants_note
+from .resilience import transient_cause
 from .prompts import (
     PRONOUNS, SCENE_LIMIT, SUMMARY_SCHEMA, journal_from_lines, load_personality, parse_journal, prefill_messages,
     reflection_messages, reflection_schema, reply_messages, reply_schema, reply_system_prompt, summary_messages,
@@ -1330,6 +1331,8 @@ class Brain:
                 temperature=0.3, json_schema=SUMMARY_SCHEMA, slot=slot,
             )
         except LLMError as error:
+            if transient_cause(error) is not None:
+                raise  # the AI server couldn't be reached: the chunk is fine, so this doesn't count towards skipping it
             failures = self._chore_failures[rows[0].id] = self._chore_failures.get(rows[0].id, 0) + 1
             if failures < 3:
                 raise

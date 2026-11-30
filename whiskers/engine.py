@@ -24,12 +24,23 @@ import aiohttp
 
 from . import system
 from .config import Config
+from .resilience import Backoff, tracker, transient_cause
 
 log = logging.getLogger("whiskers.engine")
 
 HF_BASE = "https://huggingface.co"
 GITHUB_BASE = "https://github.com/ggml-org/llama.cpp"
 GB = 1024 ** 3
+# While GitHub or Hugging Face can't be reached, the engine waits this long between tries (Backoff: 5 s, doubling, up to 2 minutes) for as long as it takes, so a first start during an internet outage carries on by itself once the internet is back.
+DOWNLOAD_BACKOFF = (5.0, 2.0, 120.0)
+# The first bytes of each kind of download, checked before the file is kept: a GGUF model and a gzipped archive.
+GGUF_MAGIC = b"GGUF"
+GZIP_MAGIC = b"\x1f\x8b"
+
+
+def _downloads_down() -> bool:
+    """Whether GitHub and Hugging Face are known to be unreachable now, so each try's own log lines are left out (the outage's tracker logs it instead)."""
+    return tracker("downloads").offline
 
 
 class EngineError(Exception):
@@ -186,10 +197,29 @@ class ManagedEngine(Engine):
 
     # ---- main loop ----
 
+    async def _prepare(self) -> tuple[Path, Path]:
+        """The llama-server program and the model, downloaded if they aren't here yet. While GitHub or Hugging Face can't be reached it waits and tries again (DOWNLOAD_BACKOFF) for as long as it takes, so a first start during an internet outage carries on by itself once the internet is back; `stop()` cancels the wait at once. Any other error is raised."""
+        backoff = Backoff(*DOWNLOAD_BACKOFF)
+        outage = tracker("downloads")
+        while True:
+            try:
+                binary = await self._ensure_binary()
+                model = await self._ensure_model()
+            except Exception as error:
+                cause = transient_cause(error)
+                if cause is None:
+                    raise
+                outage.record_failure(cause, "downloading the AI engine or model")
+                delay = backoff.next_delay()
+                self.status = f"waiting for the internet to download (next try in {delay:.0f}s)"
+                await asyncio.sleep(delay)
+                continue
+            outage.record_recovery()
+            return binary, model
+
     async def _run(self) -> None:
         try:
-            binary = await self._ensure_binary()
-            model = await self._ensure_model()
+            binary, model = await self._prepare()
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -370,6 +400,8 @@ class ManagedEngine(Engine):
                     return prebuilt
                 log.warning("The prebuilt llama.cpp doesn't run on this server, so it will be built from source.")
             except (EngineError, aiohttp.ClientError, asyncio.TimeoutError, OSError, tarfile.TarError) as error:
+                if transient_cause(error) is not None:
+                    raise  # GitHub can't be reached: building from source needs the internet too, so _prepare waits for it
                 log.warning("Couldn't use the prebuilt llama.cpp (%s), so it will be built from source.", error)
         await self._build_from_source(tag, built)
         if not await self._works(built):
@@ -380,18 +412,21 @@ class ManagedEngine(Engine):
         url = f"{GITHUB_BASE}/releases/download/{tag}/llama-{tag}-bin-ubuntu-{arch}.tar.gz"
         archive = self.cfg.engine_dir / f"llama-{tag}-{arch}.tar.gz"
         self.status = "downloading the AI engine"
-        log.info("Downloading llama.cpp %s...", tag)
+        if not _downloads_down():
+            log.info("Downloading llama.cpp %s...", tag)
         async with aiohttp.ClientSession(trust_env=True) as session:
-            await self._download(session, url, archive, "AI engine")
+            await self._download(session, url, archive, "AI engine", magic=GZIP_MAGIC)
         unpack = dest.parent / "unpack"
-        shutil.rmtree(unpack, ignore_errors=True)
-        await asyncio.to_thread(_safe_extract, archive, unpack)
-        folders = [p for p in unpack.iterdir() if p.is_dir()]
-        source = folders[0] if len(folders) == 1 and not (unpack / "llama-server").exists() else unpack
-        shutil.rmtree(dest, ignore_errors=True)
-        shutil.move(str(source), str(dest))
-        shutil.rmtree(unpack, ignore_errors=True)
-        archive.unlink(missing_ok=True)
+        try:
+            shutil.rmtree(unpack, ignore_errors=True)
+            await asyncio.to_thread(_safe_extract, archive, unpack)
+            folders = [p for p in unpack.iterdir() if p.is_dir()]
+            source = folders[0] if len(folders) == 1 and not (unpack / "llama-server").exists() else unpack
+            shutil.rmtree(dest, ignore_errors=True)
+            shutil.move(str(source), str(dest))
+        finally:  # an archive that didn't unpack is never used again: the next try downloads a fresh one
+            shutil.rmtree(unpack, ignore_errors=True)
+            archive.unlink(missing_ok=True)
         if not (dest / "llama-server").exists():
             raise EngineError("the download didn't contain llama-server")
 
@@ -441,7 +476,8 @@ class ManagedEngine(Engine):
         work.mkdir(parents=True)
         archive = work / "source.tar.gz"
         async with aiohttp.ClientSession(trust_env=True) as session:
-            await self._download(session, f"{GITHUB_BASE}/archive/refs/tags/{tag}.tar.gz", archive, "AI engine source")
+            await self._download(session, f"{GITHUB_BASE}/archive/refs/tags/{tag}.tar.gz", archive, "AI engine source",
+                                 magic=GZIP_MAGIC)
         await asyncio.to_thread(_safe_extract, archive, work)
         sources = [p for p in work.iterdir() if p.is_dir()]
         if not sources:
@@ -467,7 +503,10 @@ class ManagedEngine(Engine):
                     tail = "\n".join(build_log.read_text(errors="replace").splitlines()[-20:])
                     raise EngineError(f"building llama.cpp failed (see engine/build.log):\n{tail}")
         output.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(build / "bin" / "llama-server", output)
+        # Copied under another name first, so a stop in the middle never leaves half a program where a whole one is looked for.
+        partial = output.with_name(output.name + ".part")
+        shutil.copy2(build / "bin" / "llama-server", partial)
+        partial.replace(output)
         shutil.rmtree(work, ignore_errors=True)
         log.info("llama.cpp built.")
 
@@ -489,7 +528,7 @@ class ManagedEngine(Engine):
             path = cfg.models_dir / (Path(urlparse(cfg.model_url).path).name or "model.gguf")
             if not path.exists():
                 async with aiohttp.ClientSession(trust_env=True) as session:
-                    await self._download(session, cfg.model_url, path, "model", headers=headers)
+                    await self._download(session, cfg.model_url, path, "model", headers=headers, magic=GGUF_MAGIC)
             return path
 
         preset = cfg.preset
@@ -497,7 +536,8 @@ class ManagedEngine(Engine):
         path = cfg.models_dir / f"{cfg.model}-{preset.quant}.gguf"
         if path.exists():
             return path
-        log.info("Downloading the %s model (about %.1f GB). This happens once.", cfg.model, preset.size_gb)
+        if not _downloads_down():
+            log.info("Downloading the %s model (about %.1f GB). This happens once.", cfg.model, preset.size_gb)
         async with aiohttp.ClientSession(trust_env=True) as session:
             sources = []
             for repo in preset.repos:
@@ -510,7 +550,7 @@ class ManagedEngine(Engine):
                 url = f"{HF_BASE}/{repo}/resolve/main/{quote(filename)}?download=true"
                 try:
                     await self._download(session, url, path, "model", headers=headers,
-                                         expected=int(preset.size_gb * GB))
+                                         expected=int(preset.size_gb * GB), magic=GGUF_MAGIC)
                     break
                 except EngineError as error:
                     if i == len(sources) - 1 or "wasn't found" not in str(error):
@@ -527,7 +567,8 @@ class ManagedEngine(Engine):
                     return None
                 items = await resp.json()
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as error:
-            log.warning("Couldn't list the files of %s: %s", repo, error)
+            if not _downloads_down():
+                log.warning("Couldn't list the files of %s: %s", repo, error)
             return None
         matches = [
             item["path"] for item in items
@@ -537,8 +578,8 @@ class ManagedEngine(Engine):
         return min(matches, key=len) if matches else None
 
     async def _download(self, session: aiohttp.ClientSession, url: str, dest: Path, label: str,
-                        headers: dict | None = None, expected: int | None = None) -> None:
-        """Download with resume support, so a restart halfway through doesn't start over."""
+                        headers: dict | None = None, expected: int | None = None, magic: bytes | None = None) -> None:
+        """Download with resume support, so a restart halfway through doesn't start over. The bytes go into `<dest>.part`, which becomes `dest` only once the download is whole and, given `magic`, starts with those bytes; a file that doesn't is deleted. So an interrupted or wrong download never sits at `dest`, where its being there means it's done."""
         dest.parent.mkdir(parents=True, exist_ok=True)
         part = dest.with_name(dest.name + ".part")
         if expected:
@@ -586,8 +627,16 @@ class ManagedEngine(Engine):
             except (aiohttp.ClientError, asyncio.TimeoutError) as error:
                 if attempt == 5:
                     raise EngineError(f"downloading the {label} failed: {error}") from error
-                log.warning("Download of the %s interrupted (%s); retrying in %ds.", label, error, 5 * attempt)
+                if not _downloads_down():
+                    log.warning("Download of the %s interrupted (%s); retrying in %ds.", label, error, 5 * attempt)
                 await asyncio.sleep(5 * attempt)
+        if magic is not None:
+            with open(part, "rb") as file:
+                head = file.read(len(magic))
+            if head != magic:
+                part.unlink(missing_ok=True)
+                raise EngineError(f"the {label} downloaded from {url} isn't the right kind of file (it starts with "
+                                  f"{head!r}), so it was deleted")
         part.replace(dest)
         log.info("Downloaded the %s (%s).", label, _human_size(dest.stat().st_size))
 

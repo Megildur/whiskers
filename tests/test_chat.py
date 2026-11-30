@@ -25,7 +25,7 @@ def test_mischief_is_only_started_in_home_channels(tmp_path):
         channels = {cid: SimpleNamespace(id=cid, category_id=None) for cid in (55, 66)}
         guild = SimpleNamespace(id=1, owner_id=8, get_channel_or_thread=channels.get)
         bot = SimpleNamespace(db=db, engine=SimpleNamespace(ready=True), scheduler=Scheduler(), guilds=[guild],
-                              brain=SimpleNamespace(start_mischief=start_mischief))
+                              brain=SimpleNamespace(start_mischief=start_mischief), gateway_up=True)
         cog = Chat.__new__(Chat)
         cog.bot, cog._tasks = bot, set()
         cog._can_send = lambda channel: True

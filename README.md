@@ -47,7 +47,7 @@ Ask your host whether their rules allow constant CPU use before you buy. Whisker
    - downloads the model (about 2.5 GB, a few minutes),
    - loads the model, and prints `The AI engine is ready`.
 
-   Whiskers comes online in Discord right away and shows **💤 waking up** as its status until the model is loaded. Later starts skip the downloads.
+   Whiskers comes online in Discord right away and shows **💤 waking up** as its status until the model is loaded. Later starts skip the downloads. If the server has no internet on the first start, Whiskers keeps trying the downloads by itself (waiting longer each time, up to 2 minutes between tries), its status says it's waiting for the internet, and it carries on as soon as the internet is back.
 
 **Updating:** if your panel pulls the code from GitHub, keep `SYNC_WITH_GIT=true` in `.env` and just restart the server to update. On every start Whiskers makes its code match GitHub exactly (on the branch in the panel's `BRANCH` variable, switching to it if the server was on another one), so a file you deleted, edited or uploaded by hand can't block the update. Your `.env`, `data/`, `models/` and `engine/` are never touched. Change `personality.txt` on GitHub rather than on the server, or the server copy gets replaced. The console shows `[update] Code matches ...` when it has synced.
 
@@ -255,8 +255,9 @@ Set `LLM_BACKEND=external` in `.env` to use any OpenAI-compatible server instead
 - **The server keeps restarting or the AI crashes.** It's probably out of RAM. Use a smaller `MODEL` or a lower `LLM_CONTEXT` (`12288`, then `8192`). The model's own log is in `data/llama-server.log`.
 - **Replies are too slow.** Check that `LLM_CONTEXT` is big enough to keep your busy channels ready (see above), then use a smaller `MODEL` (`nemo-12b` → `llama3.1-8b` → `qwen3-4b`), lower `HISTORY_MESSAGES`, or get more CPU cores. `data/whiskers.log` has a line for every reply: who it answered, how long it waited in the queue, how many words of the prompt had to be read fresh and how many were already cached, how many it wrote, and how long until it was posted. Send that file along when asking for help with speed.
 - **Whiskers forgets what's going on mid-scene or plays it too safe.** Use a bigger `MODEL`. Small models lose track of a scene quickly.
-- **The model download fails.** Restart; the download resumes where it stopped. You can also download the `.gguf` yourself, upload it to `models/` and set `MODEL_PATH`.
-- **Slash commands don't show up.** They're published on startup and can take a minute. Restarting Discord helps.
+- **The model download fails.** While GitHub or Hugging Face can't be reached, Whiskers keeps trying by itself and resumes where it stopped; a restart resumes too. A download that's refused (a gated model needs `HF_TOKEN`), or a file that turns out not to be a model, stops with a message in the console and is deleted. You can also download the `.gguf` yourself, upload it to `models/` and set `MODEL_PATH`.
+- **Slash commands don't show up.** They're published on startup (or, if Discord couldn't be reached then, as soon as Whiskers connects) and can take a minute. Restarting Discord helps.
+- **The server lost its internet.** Nothing needs restarting. A start without internet waits for Discord and tries again (after 2 seconds, doubling up to a minute), the chores wait for an AI server that can't be reached (up to 10 minutes between tries) without skipping any chat they still have to remember, and mischief waits until Discord is back. Instead of a traceback for every try, `data/whiskers.log` gets one warning for each thing that can't be reached, a summary every 5 minutes and one line when it's back. Stopping the server works at any point, even in the middle of a wait.
 
 ## Project layout
 
@@ -268,6 +269,7 @@ Set `LLM_BACKEND=external` in `.env` to use any OpenAI-compatible server instead
 | `whiskers/brain.py` | When to talk, what to remember, how to grow. |
 | `whiskers/prompts.py` | What the model is told. |
 | `whiskers/db.py` | The SQLite memory. |
+| `whiskers/resilience.py` | What happens when the internet drops: the waits, the retries and the quiet outage log lines. |
 | `whiskers/cogs/` | Discord events and slash commands. |
 | `data/`, `engine/`, `models/` | Created on first start; not in git. |
 

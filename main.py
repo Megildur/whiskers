@@ -88,12 +88,15 @@ def main() -> None:
     sync_with_git()
     from whiskers.bot import WhiskersBot
     from whiskers.config import load_config
+    from whiskers.resilience import install_outage_log_filter, run_bot
 
     cfg = load_config()
     if not cfg.discord_token:
         sys.exit("DISCORD_TOKEN is missing. Copy .env.example to .env and put your bot token in it.")
     setup_logging(cfg)
-    WhiskersBot(cfg).run(cfg.discord_token, log_handler=None)
+    install_outage_log_filter()
+    # A start while the internet is down waits and tries again instead of exiting, and SIGTERM or SIGINT stops it cleanly at any point (whiskers/resilience.py).
+    run_bot(WhiskersBot(cfg), cfg.discord_token)
 
 
 if __name__ == "__main__":
