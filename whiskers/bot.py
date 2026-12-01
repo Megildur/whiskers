@@ -6,18 +6,19 @@ import hashlib
 import json
 import logging
 import random
-import signal
 import time
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
+from . import resilience
 from .brain import Brain
 from .config import Config, code_version
 from .db import Database
 from .engine import create_engine
 from .llm import LLMClient
+from .resilience import DISCORD_REST_ERRORS, Backoff, describe, is_transient_error, transient_cause
 from .scheduler import Scheduler
 
 log = logging.getLogger("whiskers")
@@ -30,6 +31,10 @@ CHORE_SHORT_QUIET = 20
 # The journal changes Whiskers' whole prompt, so the next reply reads all of it again (two minutes or more on a CPU) unless the slots are warmed up first: it waits for a long quiet, which leaves time for that.
 JOURNAL_AFTER_QUIET = 10 * 60
 CHORE_FORCE_AFTER = 60 * 60
+CHORE_CHECK_EVERY = 20  # seconds between looks at whether a chore is due
+# While the AI server can't be reached, the chore loop waits longer after each failed try (a random point in the top half of 1, 2, 4, 8 and then 10 minutes), and the outage is logged as one warning, a summary every 5 minutes and one line when it's back.
+CHORE_BACKOFF = (60.0, 2.0, 600.0)
+PRESENCE_EVERY = 30  # seconds between checks of the status Discord shows
 
 
 def chore_rules(idle: float, put_off: float, busy: bool) -> tuple[bool, bool, bool]:
@@ -63,24 +68,53 @@ class WhiskersBot(commands.Bot):
         self.scheduler = Scheduler()
         self.brain = Brain(cfg, self.db, self.llm, self.scheduler)
         self._background: list[asyncio.Task] = []
+        self._setup_done = False
+        self._sync_pending = False  # the slash commands couldn't be published at start-up, so on_ready tries again
+
+    @property
+    def gateway_up(self) -> bool:
+        """Whether the gateway connection is open now. discord.py's `is_ready()` stays true while it reconnects after the internet drops, so it can't tell."""
+        ws = getattr(self, "ws", None)
+        return ws is not None and ws.open
 
     async def on_message(self, message: discord.Message) -> None:
         """Chat is handled by cogs/chat.py; there are no prefix commands."""
 
     async def setup_hook(self) -> None:
+        # discord.py runs this inside login(), and resilience.start_with_retry runs login() again after one that failed for a network reason, so it does its work once.
+        if self._setup_done:
+            return
         self.version = code_version()
         log.info("Whiskers code version: %s", self.version)
         await self.db.connect()
         await self.engine.start()  # downloads and loads in the background; the bot comes online meanwhile
         for extension in EXTENSIONS:
-            await self.load_extension(extension)
+            if extension not in self.extensions:
+                await self.load_extension(extension)
         self.tree.on_error = self._on_command_error
-        await self._sync_commands()
-        self._background = [asyncio.create_task(self._chores()), asyncio.create_task(self._presence())]
         try:
-            asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, lambda: asyncio.ensure_future(self.close()))
-        except (NotImplementedError, RuntimeError):
-            pass
+            await self._sync_commands()
+        except Exception as error:
+            if not is_transient_error(error):
+                raise
+            self._sync_pending = True
+            log.warning("Couldn't publish the slash commands (%s); trying again once connected to Discord.", describe(error))
+        self._background = [asyncio.create_task(self._chores()), asyncio.create_task(self._presence())]
+        self._setup_done = True
+
+    async def on_ready(self) -> None:
+        resilience.tracker("discord").record_recovery()
+        resilience.tracker("network").record_recovery()
+        if self._sync_pending:
+            try:
+                await self._sync_commands()
+                self._sync_pending = False
+            except DISCORD_REST_ERRORS as error:
+                log.warning("Still couldn't publish the slash commands (%s); trying again at the next new session.", describe(error))
+
+    async def on_resumed(self) -> None:
+        resilience.tracker("discord").record_recovery()
+        resilience.tracker("network").record_recovery()
 
     async def close(self) -> None:
         for task in self._background:
@@ -119,15 +153,17 @@ class WhiskersBot(commands.Bot):
                 await interaction.followup.send(text, ephemeral=True)
             else:
                 await interaction.response.send_message(text, ephemeral=True)
-        except discord.HTTPException:
+        except DISCORD_REST_ERRORS:
             pass
 
     async def _chores(self) -> None:
         """While nobody's talking to Whiskers, turn chat into memories and let it grow."""
         last_prune = 0.0
         waiting_since: float | None = None  # when the chores due now first had to wait
+        backoff = Backoff(*CHORE_BACKOFF)
+        outage = resilience.tracker("llm")
         while True:
-            await asyncio.sleep(20)
+            await asyncio.sleep(CHORE_CHECK_EVERY)
             try:
                 if time.monotonic() - last_prune > 6 * 3600:
                     await self.db.prune()
@@ -143,6 +179,8 @@ class WhiskersBot(commands.Bot):
                                  "turn now.", put_off / 60)
                         if await self.scheduler.run_chore(chore, take_turn=True):
                             waiting_since = None
+                            outage.record_recovery()
+                            backoff.reset()
                         continue
                 chore = await self.brain.next_chore(journal=journal)
                 if chore is None:
@@ -154,11 +192,19 @@ class WhiskersBot(commands.Bot):
                 done = await self.scheduler.run_chore(chore)
                 if done:
                     waiting_since = None
+                    outage.record_recovery()
+                    backoff.reset()
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                log.exception("A background chore failed; it will be retried")
-                await asyncio.sleep(60)
+            except Exception as error:
+                cause = transient_cause(error)
+                if cause is None:
+                    log.exception("A background chore failed; it will be retried")
+                    await asyncio.sleep(60)
+                    continue
+                # The AI server (an external one, or llama-server while it restarts) can't be reached: count it and wait longer each time, without a traceback.
+                outage.record_failure(cause, "a background chore")
+                await asyncio.sleep(backoff.next_delay())
 
     async def _presence(self) -> None:
         await self.wait_until_ready()
@@ -171,10 +217,14 @@ class WhiskersBot(commands.Bot):
                 wanted = (activity, discord.Status.online)
             else:
                 wanted = (f"💤 waking up: {self.engine.status}"[:128], discord.Status.idle)
-            if wanted != shown:
+            if wanted != shown and self.gateway_up:
                 try:
                     await self.change_presence(status=wanted[1], activity=discord.CustomActivity(name=wanted[0]))
                     shown = wanted
-                except (discord.HTTPException, ConnectionError):
-                    pass
-            await asyncio.sleep(30)
+                except (*DISCORD_REST_ERRORS, discord.ConnectionClosed):
+                    pass  # the connection dropped under it: tried again at the next check
+                except Exception:
+                    log.exception("Couldn't update the status Discord shows; trying again at the next check")
+            elif not self.gateway_up:
+                shown = None  # a new gateway session starts without a status, so it's sent again once connected
+            await asyncio.sleep(PRESENCE_EVERY)

@@ -13,6 +13,7 @@ from discord.ext import commands
 from ..brain import MISCHIEF, MISCHIEF_AROUND, Incoming, ReplyJob, chattiness_for, is_allowed, rule_for
 from ..db import GuildSettings
 from ..llm import LLMError
+from ..resilience import DISCORD_REST_ERRORS, dependency_of, tracker, transient_cause
 from ..text import person_name, readable, split_message
 
 if TYPE_CHECKING:
@@ -39,11 +40,11 @@ def channel_chain(channel: discord.abc.Messageable) -> list[int]:
 
 @asynccontextmanager
 async def typing_indicator(channel: discord.abc.Messageable) -> AsyncIterator[None]:
-    """Show "Whiskers is typing..." without failing the reply if Discord refuses."""
+    """Show "Whiskers is typing..." without failing the reply if Discord refuses or can't be reached."""
     typing = channel.typing()
     try:
         await typing.__aenter__()
-    except discord.HTTPException:
+    except DISCORD_REST_ERRORS:
         typing = None
     try:
         yield
@@ -121,12 +122,17 @@ class Chat(commands.Cog):
                 await self.start_mischief()
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                log.exception("Couldn't start any mischief")
+            except Exception as error:
+                cause = transient_cause(error)
+                if cause is None:
+                    log.exception("Couldn't start any mischief")
+                else:
+                    tracker(dependency_of(cause)).record_failure(cause, "starting mischief")
 
     async def start_mischief(self) -> None:
         bot = self.bot
-        if not bot.engine.ready or bot.scheduler.busy:
+        # While the gateway is down the host has most likely lost the internet, so the model isn't asked for a reply that couldn't be posted.
+        if not bot.engine.ready or bot.scheduler.busy or not bot.gateway_up:
             return
         for guild in bot.guilds:
             settings = await bot.db.guild_settings(guild.id)
@@ -201,7 +207,7 @@ class Chat(commands.Cog):
                 self._cant_react.add(channel)
                 log.warning("Can't add emoji reactions in %s (it needs the Add Reactions and Read Message History "
                             "permissions): %s", channel, error)
-        except discord.HTTPException:
+        except DISCORD_REST_ERRORS:
             pass
 
     async def _answer(self, job: ReplyJob, channel: discord.abc.Messageable) -> None:
@@ -224,8 +230,8 @@ class Chat(commands.Cog):
                 try:
                     sent = await channel.send(chunk, reference=reference if first is None else None,
                                               allowed_mentions=allowed)
-                except discord.HTTPException as error:
-                    log.warning("Couldn't send a reply in %s: %s", msg.channel_id, error)
+                except DISCORD_REST_ERRORS as error:
+                    log.warning("Couldn't send a reply in %s: %s", msg.channel_id, error or type(error).__name__)
                     break
                 first = first or sent.id
             return first
