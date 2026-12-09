@@ -225,3 +225,12 @@ def test_the_same_sound_three_times_running_is_a_habit():
     assert same_sound(["*purrs*", "*purrs*", "*purrs*"]) == ""  # sounds inside actions aren't said out loud
     assert same_sound(["MRRP", "MRRP"]) == ""
     assert same_sound(["*hops* MRRP! HSSS", "*hides* HSS", "*glares* hsss MRRP"]) == "HSSS"
+
+
+def test_a_sound_habit_needs_all_three_and_any_spelling_of_it():
+    from whiskers.text import same_sound, spoken_sounds
+
+    assert same_sound(["*sniffs* MEOW", "*pounces* MRRP!", "*rolls* MRRP"]) == ""  # only the last two share it
+    assert spoken_sounds("*hops* MRRP!MRRP mrrp-mrrp") == ["MRRP", "MRRP", "mrrp", "mrrp"]
+    assert same_sound(["*hops* MRRP!MRRP", "*rolls* mrrp-mrrp", "*sits* Mrrrp"]) == "MRRRP"  # as he last wrote it
+    assert same_sound(["*lies down* purr", "*naps* prr", "*stretches* purr"]) == ""  # different sounds stay apart

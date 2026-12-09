@@ -246,13 +246,13 @@ def says_sound(reply: str) -> bool:
 
 
 def spoken_sounds(reply: str) -> list[str]:
-    """The cat sounds Whiskers says out loud in a reply, as written: "*pounces* MRRP!" gives ["MRRP"]."""
-    return [re.sub(r"[^A-Za-z-]", "", token) for part in ACTION_OR_PLAIN.split(reply)
-            if not part.strip().startswith(("*", "_")) for token in part.split() if is_cat_sound(token)]
+    """The cat sounds Whiskers says out loud in a reply, as written: "*pounces* MRRP!" gives ["MRRP"], and "MRRP!MRRP" or "mrrp-mrrp" give two."""
+    return [token for part in ACTION_OR_PLAIN.split(reply) if not part.strip().startswith(("*", "_"))
+            for token in re.findall(r"[A-Za-z]+", part) if is_cat_sound(token)]
 
 
 def same_sound(messages: list[str], times: int = 3) -> str:
-    """The sound Whiskers has said out loud in each of his last `times` messages, or "". Spellings of one sound count together (MRRP, Mrrrp), and it's given as he last wrote it, in capitals. Within one moment the same sound is fine; three replies in a row is the model falling into a habit (MRRP was 30 of 39 sounds over a week of real chat)."""
+    """The sound Whiskers has said out loud in each of his last `times` messages, or "". Spellings that differ only in repeated letters count as one sound (MRRP, Mrrrp), and it's given as he last wrote it, in capitals; different sounds stay apart (purr, prr). Within one moment the same sound is fine; three replies in a row is the model falling into a habit (MRRP was 30 of 39 sounds over a week of real chat)."""
     if len(messages) < times:
         return ""
     def key(sound: str) -> str:
