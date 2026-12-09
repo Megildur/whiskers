@@ -967,3 +967,67 @@ def test_after_a_long_quiet_spell_he_still_knows_where_he_was(cfg, tmp_path):
         await brain.db.close()
 
     asyncio.run(go())
+
+
+def test_people_answered_together_stop_typing_and_leave_the_queue_at_once(cfg, tmp_path):
+    import asyncio
+    import json
+    from contextlib import asynccontextmanager
+
+    from whiskers.brain import ReplyJob
+
+    class SlowLLM(FakeLLM):
+        async def answer(self, messages, kwargs):
+            self.calls.append((messages, kwargs))
+            await asyncio.sleep(0.3)
+            return self.reply
+
+    async def go():
+        brain = brain_with(cfg, tmp_path, "")
+        brain.llm = SlowLLM(json.dumps({"reply": "*pounces* MRRP", "scene": "s", "feeling": "liked", "about": "play"}))
+        brain.user_id = 99
+        await brain.db.connect()
+        loop = asyncio.get_running_loop()
+        typing_ended, posted = {}, {}
+        jobs = []
+        for author, channel, mid in ((2, 10, 700), (3, 10, 701), (6, 11, 702), (4, 10, 703)):
+            msg = incoming(f"*plays {author}*", author=author, message_id=mid, channel=channel)
+            jobs.append(brain.submit((await brain.observe(msg, GuildSettings(), 0, home=True)).reply, msg))
+
+        def typing_for(author):
+            @asynccontextmanager
+            async def typing():
+                try:
+                    await asyncio.sleep(0.01)  # Discord's typing call takes a moment, so every job is waiting by then
+                    yield
+                finally:
+                    typing_ended[author] = loop.time()
+            return typing
+
+        def deliver_for(author):
+            async def deliver(text):
+                posted[author] = loop.time()
+                return 800 + author
+            return deliver
+
+        tasks = [asyncio.create_task(brain.respond(j, typing_for(j.message.author_id), deliver_for(j.message.author_id)))
+                 for j in jobs]
+        await asyncio.sleep(0.05)  # user2's reply has its turn and has taken user3 and user4 in
+        assert jobs[1].folded and jobs[3].folded and not jobs[2].folded  # never someone in another channel
+        again = brain.submit("home", incoming("*plays again*", author=3, message_id=710))  # user3 writes again
+        more = brain.submit("home", incoming("*plays more*", author=2, message_id=711))  # and user2, mid-reply
+        results = await asyncio.gather(*tasks)
+        assert brain._jobs.get((10, 2)) is more  # the finished reply's clean-up left their new message's job alone
+        assert results[1] is None and results[3] is None and set(posted) == {2, 6}
+        # Their "typing..." stopped as soon as they were taken in, long before the other channel's reply was out.
+        assert typing_ended[3] < posted[2] and typing_ended[4] < posted[2] and posted[6] > posted[2]
+        assert brain._jobs.get((10, 3)) is again  # the folded job's clean-up left their new message's job alone
+        assert brain.scheduler.pending_replies == 0
+        # A reply that isn't to someone (ambient, mischief) never takes others in, nor do jobs already started.
+        waiting = brain.submit("home", incoming("*waves*", author=5, message_id=720))
+        assert brain._fold_waiting(ReplyJob("ambient", waiting.message, (10, 0))) == []
+        waiting.started = True
+        assert brain._fold_waiting(ReplyJob("home", incoming("x", author=9, message_id=721), (10, 9))) == [again, more]
+        await brain.db.close()
+
+    asyncio.run(go())

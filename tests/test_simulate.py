@@ -39,7 +39,7 @@ def test_simulation_plays_every_scene_without_touching_real_memories(cfg, tmp_pa
         transcript = await run_scenes(bot, 1, 7, "Brandon", list(SCENES))
         left_alone = transcript.count("    (no reply: said to someone else)")
         assert bot.llm.calls == count_replies(list(SCENES)) - left_alone
-        # In a busy home channel Whiskers answers each person's roleplay and leaves their chat with each other
+        # In a busy home channel Whiskers answers everything said to the room and leaves Discord replies to someone else alone
         assert left_alone == 3  # the three Discord replies to someone else
         reaction = r"(    \(reacts with [^)]+\)\n)?"  # an emoji may come first, depending on the scene's dice
         assert not re.search(r"Brandon: lol milo is spoiling him\n" + reaction + r"    \(no reply", transcript)  # said to the room: answered

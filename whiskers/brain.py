@@ -221,7 +221,9 @@ class ReplyJob:
     key: tuple[int, int]
     started: bool = False
     cancelled: bool = False
+    folded: bool = False  # answered in someone else's reply (Brain._fold_waiting)
     queued_at: float = field(default_factory=time.monotonic)
+    task: asyncio.Task | None = None  # the task running respond(), so a job answered in another reply stops waiting at once
 
 
 def rule_for(rules: dict[int, ChannelRule], chain: list[int]) -> str | None:
@@ -525,7 +527,7 @@ class Brain:
         waiting = self._jobs.get((msg.channel_id, msg.author_id)) if msg else None
         if waiting and not waiting.started:
             return False  # their waiting reply just takes in the new message
-        # The replies still to write, not the scheduler's count: jobs answered together with another (_fold_waiting) still wait for a turn only to see they're done, and mustn't turn the next person away.
+        # The replies still to write, counted from when they're queued: a job answered in another reply (_fold_waiting) is out of the queue at once.
         return len(self._jobs) >= self.cfg.max_queue
 
     def submit(self, kind: str, msg: Incoming) -> ReplyJob | None:
@@ -607,8 +609,11 @@ class Brain:
         """Think of a reply and hand it to `deliver`, which posts it and returns the new message's ID.
         `react` (message ID, emoji) puts an emoji on the message it answers when Whiskers feels strongly about it.
 
-        The turn is held until the reply is posted, so the next queued reply can see it. "typing..." shows from the moment someone is waiting for an answer, not only once the model starts, so a queue of replies doesn't look like Whiskers ignoring them.
+        The turn is held until the reply is posted, so the next queued reply can see it. "typing..." shows from the moment someone is waiting for an answer, not only once the model starts, so a queue of replies doesn't look like Whiskers ignoring them. A job that another reply answers (_fold_waiting) is cancelled there and returns None, so its "typing..." stops and it gives up its place at once.
         """
+        if job.cancelled:
+            return None
+        job.task = asyncio.current_task()
         try:
             async with AsyncExitStack() as stack:
                 if job.kind != "mischief":  # something he starts himself can still be cancelled by someone speaking first
@@ -646,13 +651,18 @@ class Brain:
                         for answered in [job, *together]:
                             person = (channel, answered.message.author_id)
                             self._answered_upto[person] = max(self._answered_upto.get(person, 0), read)
-                        # Nobody else is waiting (the jobs answered here only still hold a place until they see they're done): get the next reply ready.
-                        if self.scheduler.pending_replies - len(together) <= 1:
+                        if self.scheduler.pending_replies <= 1:  # nobody else is waiting: get the next reply ready
                             try:
                                 await self.prepare_next(job.message)
                             except Exception as error:  # only a head start; the next reply works without it
                                 log.warning("Couldn't get the next reply ready: %s", error)
                     return text
+        except asyncio.CancelledError:
+            if not (job.folded and not job.started):
+                raise
+            if job.task is not None:
+                job.task.uncancel()  # the cancel was _fold_waiting's, not someone stopping the bot
+            return None
         finally:
             if self._jobs.get(job.key) is job:
                 del self._jobs[job.key]
@@ -667,8 +677,10 @@ class Brain:
                           and j.kind in ("direct", "home") and not j.started and not j.cancelled),
                          key=lambda j: j.queued_at)[:ANSWERED_TOGETHER - 1]
         for other in waiting:
-            other.cancelled = True
+            other.cancelled = other.folded = True
             del self._jobs[other.key]
+            if other.task is not None and other.task is not asyncio.current_task():
+                other.task.cancel()  # stop its "typing..." and give up its place in the queue now
         return waiting
 
     def already_answered(self, job: ReplyJob) -> bool:
