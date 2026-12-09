@@ -151,7 +151,7 @@ def test_home_channels_answer_every_message_and_each_person_separately(cfg):
     assert brain.already_answered(again) and not brain.already_answered(other)
 
 
-def test_people_talking_to_each_other_at_home_get_no_reply(cfg):
+def test_at_home_only_a_message_plainly_for_someone_else_gets_no_reply(cfg):
     brain = make_brain(cfg)
     brain.user_id = 99
     quiet = GuildSettings(reactions=False)
@@ -159,39 +159,73 @@ def test_people_talking_to_each_other_at_home_get_no_reply(cfg):
     def home(text, **kwargs):
         return brain.decide(incoming(text, author=2, **kwargs), quiet, 0, now=1000.0, home=True).reply
 
-    assert home("eh maybe") == "home"  # nobody else here: they're talking to Whiskers
-    brain._room[10] = {3: ("General Kenobi", 990.0), 2: ("user2", 995.0)}
-    assert home("eh maybe") is None
-    assert home("And losing some context. Needs work still") is None
-    assert home("Cat do tail thumping", replies_to_other=True) is None  # a reply to someone else
+    brain._room[10] = {3: ("General Kenobi", 990.0), 2: ("user2", 995.0)}  # several people around
+    # Said to the room, with others here: these were skipped as "between people" and were mostly for him.
+    for text in ("hi", "Play with him🥲", "Judas", "Why would you do that 😭🙏", "All of this toy action", "eh maybe",
+                 "lol milo is spoiling him", "LMAO 😭"):
+        assert home(text) == "home", text
+    assert home("Cat do tail thumping", replies_to_other=True) is None  # a Discord reply to someone else
+    assert home("youre terrible bruh", mentions_other=True) is None  # @someone else
     assert home("*hands him a treat*", replies_to_other=True) == "home"  # roleplay always gets an answer
-    assert home("user2 puts more treats in the bowl") == "home"  # roleplay in the third person
-    assert home("I put him in the water and grab the shampoo") == "home"
-    assert home("good kitty") == "home"
-    assert home("whiskers come here") == "home"
-    assert home("Nya nya nya 😼") == "home" and home("nyanya") == "home"
-    brain._last_author[10] = 99
-    brain._last_spoke[10] = 960.0
-    assert home("Judas") is None  # he hasn't answered user2 lately: they're talking to the others
-    brain._answered_at[(10, 2)] = 900.0
-    assert home("Judas") == "home"  # straight after Whiskers' own message, from someone he's playing with
-    assert home("are you hungry?") == "home"
-    assert home("lol milo is spoiling him") is None  # about him, said to someone else
-    brain._last_spoke[10] = 700.0
-    assert home("Judas") is None  # Whiskers spoke five minutes ago: this is between people
-    brain._room[10] = {3: ("General Kenobi", 600.0), 2: ("user2", 995.0)}  # Kenobi left a while ago
-    assert home("eh maybe") == "home"
+    assert home("user2 puts more treats in the bowl", mentions_other=True) == "home"  # roleplay in the third person
+    assert home("look, he wants tuna", replies_to_other=True) is None  # about him, but said to them
+    assert home("whiskers come here", mentions_other=True) == "home"  # called by name
+
+
+def test_people_waiting_in_one_channel_are_answered_together(cfg, tmp_path):
+    import asyncio
+    import json
+    from contextlib import asynccontextmanager
+
+    async def go():
+        brain = brain_with(cfg, tmp_path, json.dumps({"reply": "*headbutts Angel, then pounces on Milo's shoelace*",
+                                                      "scene": "s", "feeling": "liked", "about": "petting"}))
+        brain.user_id = 99
+        await brain.db.connect()
+        jobs = []
+        for author, text, mid in ((2, "*pets him*", 700), (3, "hi whiskers", 701), (4, "*dangles a shoelace*", 702),
+                                  (5, "*waves*", 703), (6, "elsewhere", 704)):
+            msg = incoming(text, author=author, message_id=mid, channel=11 if author == 6 else 10)
+            jobs.append(brain.submit((await brain.observe(msg, GuildSettings(), 0, home=True)).reply, msg))
+        posted = []
+
+        async def deliver(text):
+            posted.append(text)
+            return 800
+
+        @asynccontextmanager
+        async def typing():
+            yield
+
+        assert await brain.respond(jobs[0], typing, deliver)
+        note = next(c[0][-1]["content"] for c in brain.llm.calls if "Several people" in c[0][-1]["content"])
+        assert 'user2: "*pets him*"; user3: "hi whiskers"' in note and "Answer all of them in this one message" in note
+        assert 'user5: "*waves*"' not in note and "user5 is around too" in note  # at most three people in one reply
+        assert jobs[1].cancelled and jobs[2].cancelled and not jobs[3].cancelled and not jobs[4].cancelled
+        assert await brain.respond(jobs[1], typing, deliver) is None and len(posted) == 1  # already answered
+        assert brain.already_answered(jobs[2])
+        assert len(brain._jobs) == 2  # user5 and the other channel: the two answered together hold no place in the queue
+        import dataclasses
+        brain.cfg = dataclasses.replace(brain.cfg, max_queue=3)
+        brain.scheduler._waiting = 4  # jobs answered together still wait for a turn, only to see they're done
+        assert not brain.too_busy("home", incoming("*waves*", author=7, message_id=720))
+        brain.scheduler._waiting = 0
+        again = brain.submit("home", incoming("*pets him again*", author=3, message_id=710))
+        assert again is not None and not brain.already_answered(again)  # writing again waits for a reply of its own
+        await brain.db.close()
+
+    asyncio.run(go())
 
 
 def test_his_message_counts_as_the_newest_once_posted_unless_someone_wrote_after_it(cfg):
     brain = make_brain(cfg)
     brain.user_id = 99
-    brain._last_message[10], brain._last_author[10] = 50, 2
+    brain._last_message[10] = 50
     brain.mark_posted(10, 60, 1000.0)  # posted; the model is still writing its notes
-    assert (brain._last_message[10], brain._last_author[10], brain._last_spoke[10]) == (60, 99, 1000.0)
-    brain._last_message[10], brain._last_author[10] = 70, 3  # someone answers before the notes are done
+    assert (brain._last_message[10], brain._last_spoke[10]) == (60, 1000.0)
+    brain._last_message[10] = 70  # someone answers before the notes are done
     brain.mark_posted(10, 60, 990.0)  # the reply is recorded afterwards
-    assert (brain._last_message[10], brain._last_author[10], brain._last_spoke[10]) == (70, 3, 1000.0)
+    assert (brain._last_message[10], brain._last_spoke[10]) == (70, 1000.0)
 
 
 def test_posting_a_reply_marks_him_as_the_last_to_speak_before_it_is_recorded(cfg, tmp_path):
@@ -220,7 +254,7 @@ def test_posting_a_reply_marks_him_as_the_last_to_speak_before_it_is_recorded(cf
             yield
 
         await brain.respond(job, typing, deliver)
-        assert brain._last_author[10] == 99 and brain._last_message[10] == 701 and (10, 8) in brain._answered_at
+        assert brain._last_message[10] == 701 and 10 in brain._last_spoke
         await brain.db.close()
 
     asyncio.run(go())
@@ -451,6 +485,28 @@ def test_a_cat_that_has_been_silent_is_reminded_it_has_a_voice(cfg, tmp_path):
     asyncio.run(go())
 
 
+def test_a_cat_that_says_the_same_sound_every_time_is_told_to_vary_it(cfg, tmp_path):
+    import asyncio
+    import dataclasses
+    import json
+
+    async def go():
+        longer = dataclasses.replace(cfg, history_messages=20)
+        brain = brain_with(longer, tmp_path, json.dumps({"scene": "Brandon is around", "reply": "*pounces on a sock* MRRP!"}))
+        await brain.db.connect()
+        for i in range(4):
+            msg = incoming(f"*does thing {i}*", author=8, message_id=700 + i * 10, mentions_me=True, owner_id=8)
+            await brain.observe(msg, GuildSettings(), 0)
+            sent = await brain.compose(msg, "direct")
+            await brain.record_own_message(msg, 701 + i * 10, sent, 2000.0 + i)
+            if i == 2:  # two MRRPs so far: no habit yet
+                assert "You've said MRRP" not in brain.llm.calls[-1][0][-1]["content"]
+        assert "You've said MRRP in each of your last few messages" in brain.llm.calls[-1][0][-1]["content"]
+        await brain.db.close()
+
+    asyncio.run(go())
+
+
 def test_the_scene_carries_over_and_repetition_is_pointed_out(cfg, tmp_path):
     import asyncio
     import json
@@ -662,7 +718,7 @@ def test_in_a_busy_home_channel_each_reply_is_for_one_person(cfg, tmp_path):
         await brain.compose(msg, "home")
         note = brain.llm.calls[-1][0][-1]["content"]
         assert 'user6 just said or did: "ik you love me"' in note
-        assert "user5 is here too and get their own replies, so this one is only for user6" in note
+        assert "user5 is here too, but this one is only for user6" in note
         assert "what user6 did, user6 did, not anyone else" in note
         await brain.db.close()
 
@@ -908,6 +964,70 @@ def test_after_a_long_quiet_spell_he_still_knows_where_he_was(cfg, tmp_path):
         await brain.observe(msg, GuildSettings(reactions=False), 0)
         await brain.compose(msg, "direct")
         assert "When things last went quiet" not in brain.llm.calls[-1][0][-1]["content"]
+        await brain.db.close()
+
+    asyncio.run(go())
+
+
+def test_people_answered_together_stop_typing_and_leave_the_queue_at_once(cfg, tmp_path):
+    import asyncio
+    import json
+    from contextlib import asynccontextmanager
+
+    from whiskers.brain import ReplyJob
+
+    class SlowLLM(FakeLLM):
+        async def answer(self, messages, kwargs):
+            self.calls.append((messages, kwargs))
+            await asyncio.sleep(0.3)
+            return self.reply
+
+    async def go():
+        brain = brain_with(cfg, tmp_path, "")
+        brain.llm = SlowLLM(json.dumps({"reply": "*pounces* MRRP", "scene": "s", "feeling": "liked", "about": "play"}))
+        brain.user_id = 99
+        await brain.db.connect()
+        loop = asyncio.get_running_loop()
+        typing_ended, posted = {}, {}
+        jobs = []
+        for author, channel, mid in ((2, 10, 700), (3, 10, 701), (6, 11, 702), (4, 10, 703)):
+            msg = incoming(f"*plays {author}*", author=author, message_id=mid, channel=channel)
+            jobs.append(brain.submit((await brain.observe(msg, GuildSettings(), 0, home=True)).reply, msg))
+
+        def typing_for(author):
+            @asynccontextmanager
+            async def typing():
+                try:
+                    await asyncio.sleep(0.01)  # Discord's typing call takes a moment, so every job is waiting by then
+                    yield
+                finally:
+                    typing_ended[author] = loop.time()
+            return typing
+
+        def deliver_for(author):
+            async def deliver(text):
+                posted[author] = loop.time()
+                return 800 + author
+            return deliver
+
+        tasks = [asyncio.create_task(brain.respond(j, typing_for(j.message.author_id), deliver_for(j.message.author_id)))
+                 for j in jobs]
+        await asyncio.sleep(0.05)  # user2's reply has its turn and has taken user3 and user4 in
+        assert jobs[1].folded and jobs[3].folded and not jobs[2].folded  # never someone in another channel
+        again = brain.submit("home", incoming("*plays again*", author=3, message_id=710))  # user3 writes again
+        more = brain.submit("home", incoming("*plays more*", author=2, message_id=711))  # and user2, mid-reply
+        results = await asyncio.gather(*tasks)
+        assert brain._jobs.get((10, 2)) is more  # the finished reply's clean-up left their new message's job alone
+        assert results[1] is None and results[3] is None and set(posted) == {2, 6}
+        # Their "typing..." stopped as soon as they were taken in, long before the other channel's reply was out.
+        assert typing_ended[3] < posted[2] and typing_ended[4] < posted[2] and posted[6] > posted[2]
+        assert brain._jobs.get((10, 3)) is again  # the folded job's clean-up left their new message's job alone
+        assert brain.scheduler.pending_replies == 0
+        # A reply that isn't to someone (ambient, mischief) never takes others in, nor do jobs already started.
+        waiting = brain.submit("home", incoming("*waves*", author=5, message_id=720))
+        assert brain._fold_waiting(ReplyJob("ambient", waiting.message, (10, 0))) == []
+        waiting.started = True
+        assert brain._fold_waiting(ReplyJob("home", incoming("x", author=9, message_id=721), (10, 9))) == [again, more]
         await brain.db.close()
 
     asyncio.run(go())

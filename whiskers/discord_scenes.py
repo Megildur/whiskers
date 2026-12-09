@@ -1131,8 +1131,8 @@ PACKS: dict[str, dict[str, list[tuple[str, ...]]]] = {
             ("owner", "*wraps {name} in a blanket*"),
         ],
         # Two people playing with Whiskers separately while they chat with each other. He decides what to
-        # answer, as in a busy home channel: each person's roleplay gets its own reply, and their chat with
-        # each other gets none. "Milo ... walks away" must be about Milo, not the owner.
+        # answer, as in a busy home channel: everything said to the room gets a reply, and only a Discord
+        # reply to the other person gets none. "Milo ... walks away" must be about Milo, not the owner.
         "kitchen-and-couch": [
             ("regular", "Milo puts some treats next to {name}'s food bowl", "room"),
             ("owner", "*sits on the couch and pats the cushion next to me*", "room"),

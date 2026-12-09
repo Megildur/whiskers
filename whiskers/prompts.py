@@ -129,6 +129,14 @@ NOTES_HEADER = "({name}'s private notes, not part of the chat)"
 NOTES_AFTER_HEADER = "({name}'s private notes on the newest messages)"
 EARLIER_HEADER = "({name}'s private notes on what happened earlier, before the chat below, oldest first)"
 
+GIFTS_SCHEMA = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {"person": {"type": "string"}, "item": {"type": "string"}},
+        "required": ["person", "item"],
+    },
+}
 SUMMARY_SCHEMA = {
     "type": "object",
     "properties": {
@@ -141,9 +149,20 @@ SUMMARY_SCHEMA = {
                 "required": ["person", "fact"],
             },
         },
+        "gifts": GIFTS_SCHEMA,
     },
-    "required": ["summary", "facts"],
+    "required": ["summary", "facts", "gifts"],
 }
+OLD_GIFTS_SCHEMA = {"type": "object", "properties": {"gifts": GIFTS_SCHEMA}, "required": ["gifts"]}
+
+
+def gifts_rule(name: str, owned: list[str] | None) -> str:
+    """What counts as a gift to keep, for the memory writer and for reading old memories."""
+    have = f' {name} already has: {"; ".join(owned)}. Leave those out.' if owned else ""
+    return (f'"gifts": things someone gave {name} to keep, such as a toy, a bed, a cat tree, a scratching post or a '
+            f'collar, each with the person who gave it (their name exactly as written) and the thing in a few words '
+            f'("a big cat tree with little houses"). Not food, treats, baths or things only shown, lent or taken '
+            f"away.{have} Use an empty list if there are none.")
 
 MAX_JOURNAL_LINES = 14
 # Journal lines that teach dog habits ("I've learned to tail thump when I'm happy"). The journal is read before
@@ -257,8 +276,9 @@ def transcript(rows: list[StoredMessage], name: str, max_chars: int = 6000) -> s
     return text[-max_chars:]
 
 
-def summary_messages(name: str, chat: str, pronouns: dict | None = None, remembered: list[str] | None = None) -> list[dict]:
-    """The prompt that turns a chunk of chat into a memory. `remembered` is what he already remembers, so the same moment isn't written down again with new words."""
+def summary_messages(name: str, chat: str, pronouns: dict | None = None, remembered: list[str] | None = None,
+                     owned: list[str] | None = None) -> list[dict]:
+    """The prompt that turns a chunk of chat into a memory, facts about people and the things he was given. `remembered` is what he already remembers, so the same moment isn't written down again with new words; `owned` is what he already has, so a gift isn't kept twice."""
     p = pronouns or PRONOUNS["boy"]
     already = ""
     if remembered:
@@ -273,7 +293,17 @@ def summary_messages(name: str, chat: str, pronouns: dict | None = None, remembe
 {already}
 Write JSON with:
 - "summary": one or two sentences in the past tense about what happened, naming the people involved. Focus on moments that would matter later: something new {name} did or learned, a game or running joke, a promise, a change in how someone treats {name}. Skip people testing, fixing or discussing {name} as a program, and anything that was only repeating a moment already remembered. Use an empty string if nothing worth remembering happened.
-- "facts": lasting facts about specific people in this log, such as their pets, job, hobbies, likes, nicknames, or how they treat {name}. Use each person's name exactly as written in the log. Skip guesses and small talk. Use an empty list if there are none."""},
+- "facts": lasting facts about specific people in this log, such as their pets, job, hobbies, likes, nicknames, or how they treat {name}. Use each person's name exactly as written in the log. Skip guesses and small talk. Use an empty list if there are none.
+- {gifts_rule(name, owned)}"""},
+    ]
+
+
+def old_gifts_messages(name: str, memories: list[str], owned: list[str] | None = None) -> list[dict]:
+    """The prompt that finds the gifts in memories written before Whiskers kept a list of his things."""
+    lines = "\n".join(f"- {m}" for m in memories)
+    return [
+        {"role": "system", "content": f"You keep the diary of {name}, a cat who lives in a Discord server."},
+        {"role": "user", "content": f"Diary entries:\n{lines}\n\nWrite JSON with:\n- {gifts_rule(name, owned)}"},
     ]
 
 

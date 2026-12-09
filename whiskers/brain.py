@@ -17,7 +17,7 @@ from typing import AsyncContextManager, Awaitable, Callable
 
 from .config import Config
 from .db import (
-    FEELING_WEIGHT, ChannelRule, Database, Feeling, GuildSettings, Journal, Memory, Profile, StoredMessage, mistreated,
+    BELONGINGS_KEPT, FEELING_WEIGHT, Belonging, ChannelRule, Database, Feeling, GuildSettings, Journal, Memory, Profile, StoredMessage, mistreated,
     retold, same_thing,
 )
 from .llm import CHORES, ChatResult, LLMClient, LLMError, parse_json
@@ -25,14 +25,15 @@ from .chatlog import chat_log, one_line
 from .moods import ARC_BEATS, ARC_LIFETIME, ARCS, Arc, arc_note, fixation_note, rhythm_day, wants_note
 from .resilience import transient_cause
 from .prompts import (
-    PRONOUNS, SCENE_LIMIT, SUMMARY_SCHEMA, journal_from_lines, load_personality, parse_journal, prefill_messages,
+    OLD_GIFTS_SCHEMA, PRONOUNS, SCENE_LIMIT, SUMMARY_SCHEMA, journal_from_lines, load_personality, old_gifts_messages,
+    parse_journal, prefill_messages,
     reflection_messages, reflection_schema, reply_messages, reply_schema, reply_system_prompt, summary_messages,
     transcript, without_dog_habits,
 )
 from .scheduler import Scheduler
 from .text import (
     PASSIVE_START, REACH, TOY, ago, as_stage_directions, cat_only, clean_reply, keywords, narration_as_action,
-    no_wagging, position_of, read_reply, repeated_actions, says_sound, written_reply,
+    no_wagging, position_of, read_reply, repeated_actions, same_sound, says_sound, written_reply,
 )
 
 log = logging.getLogger("whiskers.brain")
@@ -94,6 +95,9 @@ WHERE_HE_WAS_KEPT = 24 * 3600
 EARLIER_NOTES = 10  # scene notes from before the chat the model sees, so what happened earlier isn't forgotten
 MEMORIES_IN_NOTES = 3  # memories in a reply's notes: the author's newest and the ones that match what's being said
 FACTS_IN_NOTES = 5  # lasting facts about each person in the notes
+BELONGINGS_IN_NOTES = 5  # his newest things (gifts he keeps) in every reply's notes, so a cat tree isn't forgotten when nobody says "tree"
+OLD_GIFTS_READ = 200  # his newest memories looked through once for gifts given before he kept a list of his things...
+OLD_GIFTS_SHOWN = 40  # ...and the newest of those that mention giving, which the model reads
 REMEMBERED_FOR_SUMMARY = 5  # his newest memories, shown to the memory writer so it doesn't write the same moment twice
 SPEECH_MIN_REFLECTIONS = 5  # journal updates before Whiskers may learn to communicate
 
@@ -164,7 +168,10 @@ MISCHIEF_IGNORED = 20 * 60  # nobody said anything this long after one: the next
 FOLLOW_UP_WINDOW = 90  # seconds after Whiskers answered someone who called him...
 FOLLOW_UP_CHANCE = 0.5  # ...that their next message, if it isn't for someone else, gets an answer too
 ROOM_WINDOW = 5 * 60  # someone who wrote in a channel within this is still around
-JUST_SPOKE = 2 * 60  # a message this soon after Whiskers' own, with nobody in between, is about what he just did
+ANSWERED_TOGETHER = 3  # people waiting in one channel whom a single reply answers at once (Brain.respond)
+# A memory that may be about a gift, so the one-time read of old memories (find_old_gifts) only shows the model those.
+GIFT_WORDS = re.compile(r"\b(gave|give[sn]|gift\w*|bought|brought|received|handed|got (\w+ )?(a|an|some|new)|"
+                        r"made \w+ (a|an)|set up|present(ed|s))\b", re.I)
 # Roleplay that sets a scene even without naming Whiskers: an action in *asterisks* or _underscores_, or
 # someone narrating what they do ("I put him in the tub").
 ROLEPLAY = re.compile(r"\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w)|^\s*(i|we)\s+\w+.*\b(him|his|her|the cat|kitty)\b", re.I)
@@ -214,7 +221,9 @@ class ReplyJob:
     key: tuple[int, int]
     started: bool = False
     cancelled: bool = False
+    folded: bool = False  # answered in someone else's reply (Brain._fold_waiting)
     queued_at: float = field(default_factory=time.monotonic)
+    task: asyncio.Task | None = None  # the task running respond(), so a job answered in another reply stops waiting at once
 
 
 def rule_for(rules: dict[int, ChannelRule], chain: list[int]) -> str | None:
@@ -312,9 +321,6 @@ class Brain:
         self.pronouns = PRONOUNS[cfg.cat_gender]
         self.user_id = 0  # the bot's Discord ID, set once logged in
         self._name_pattern = re.compile(rf"\b{re.escape(cfg.bot_name)}\b", re.I)
-        # Talking about Whiskers to someone else ("lol milo is spoiling him"), not to him. ("the cat" needn't be here: cat words always get an answer.)
-        self._about_him = re.compile(rf"\b({self.pronouns['he']}|{self.pronouns['him']}|{self.pronouns['his']}|"
-                                     rf"{self.pronouns['he']}'s)\b", re.I)
         cat = rf"(cat|kitty|bot|{re.escape(cfg.bot_name)})"
         name_calling = rf"\b{INSULT}\b.{{0,20}}\b{cat}\b|\b{cat}\b.{{0,20}}\b{INSULT}\b"
         self._name_calling = re.compile(name_calling, re.I)  # mean, unlike "bad kitty" for knocking a glass over
@@ -346,13 +352,11 @@ class Brain:
         self.reply_schema = reply_schema(self.scene_first)
         self._last_own: dict[int, int] = {}  # channel -> Whiskers' latest message ID
         self._last_answered: dict[tuple[int, int], int] = {}  # (channel, person) -> Whiskers' latest reply ID
-        self._answered_at: dict[tuple[int, int], float] = {}  # (channel, person) -> when Whiskers' latest reply to them was posted
         # (channel, person) -> newest message the latest posted reply to them had read
         self._answered_upto: dict[tuple[int, int], int] = {}
         self._room: dict[int, dict[int, tuple[str, float]]] = {}  # channel -> who wrote recently: (name, when)
-        self._last_author: dict[int, int] = {}  # channel -> who wrote its newest message
         self._window_start: dict[int, int] = {}
-        self._chore_failures: dict[int, int] = {}
+        self._chore_failures: dict[int | tuple[str, int], int] = {}  # a memory chunk's first row, or ("gifts", guild)
         self.logs_chat = True  # false for a simulation's made-up chat, which has its own transcript
         self._mischief_at: dict[int, float] = {}  # channel -> when Whiskers last tried starting something there
         # channel -> (the game he started, his messages left in it, when it started); in memory only, so a restart ends it
@@ -382,7 +386,6 @@ class Brain:
         profile = await self.db.profile(msg.guild_id, msg.author_id)
         decision = self.decide(msg, settings, chattiness, fondness=self.fondness(msg, profile), home=home)
         self._room.setdefault(msg.channel_id, {})[msg.author_id] = (msg.author_name, msg.created_at)
-        self._last_author[msg.channel_id] = msg.author_id
         await self.db.touch_profile(msg.guild_id, msg.author_id, msg.author_name,
                                     chatted=decision.reply in ("direct", "home"))
         outcome = f"will answer ({decision.reply})" if decision.reply else "won't answer"
@@ -412,8 +415,8 @@ class Brain:
         )
         decision.to_me = bool(talking_to_me)
         if home:
-            # Its own channel: Whiskers answers every message, except people talking to each other.
-            if talking_to_me or not self.between_people(msg, now):
+            # Its own channel: Whiskers answers every message, except one plainly for someone else.
+            if talking_to_me or not self.between_people(msg):
                 decision.reply = "home"
         elif talking_to_me:
             decision.reply = "direct"
@@ -475,25 +478,14 @@ class Brain:
         return [name for person, (name, at) in room.items()
                 if person not in (author_id, self.user_id) and now - at < ROOM_WINDOW]
 
-    def between_people(self, msg: Incoming, now: float) -> bool:
-        """True for a message in a busy home channel that people send each other, not to Whiskers or as part of
-        the roleplay ("eh maybe", "you need to fix that"). It gets an emoji at most, so Whiskers doesn't butt into
-        every exchange and the people actually playing with him don't wait behind it."""
+    def between_people(self, msg: Incoming) -> bool:
+        """True for a message in a home channel that is clearly for someone else: a Discord reply to another person's message or an @mention of someone else ("@Brandon I'm holding the cat"), unless it's roleplay. Everything else in his own channel gets an answer, with several people around too: a guess at who a message was for ("hi", "Play with him", "Judas") skipped too many that were for him."""
         text = msg.content.strip()
+        if not (msg.replies_to_other or msg.mentions_other):
+            return False
         first_name = msg.author_name.split()[0].lower() if msg.author_name.split() else ""
         if ROLEPLAY.search(text) or (first_name and text.lower().startswith(first_name + " ")):
             return False  # roleplay, or someone writing what they do by name ("Milo picks him up")
-        if msg.replies_to_other or msg.mentions_other:
-            return True  # a reply to someone else's message, or "@Brandon look, I'm holding the cat"
-        if CAT_WORDS.search(text):
-            return False
-        if not self.others_here(msg.channel_id, msg.author_id, now):
-            return False  # only one person here: they're talking to Whiskers
-        if (self._last_author.get(msg.channel_id) == self.user_id and now - self._last_spoke.get(msg.channel_id, 0) < JUST_SPOKE
-                and now - self._answered_at.get((msg.channel_id, msg.author_id), float("-inf")) < ROOM_WINDOW
-                and not self._about_him.search(text)):
-            # Straight after Whiskers' own message, from someone he's been playing with, and said to him: "Judas" when he picked someone else. Someone he hasn't answered lately ("throw more water") is talking to the others.
-            return False
         return True
 
     def _pick_reaction(self, msg: Incoming, now: float, fondness: float = 1.0, scale: float = 1.0) -> str | None:
@@ -535,13 +527,15 @@ class Brain:
         waiting = self._jobs.get((msg.channel_id, msg.author_id)) if msg else None
         if waiting and not waiting.started:
             return False  # their waiting reply just takes in the new message
-        return self.scheduler.pending_replies >= self.cfg.max_queue
+        # The replies still to write, counted from when they're queued: a job answered in another reply (_fold_waiting) is out of the queue at once.
+        return len(self._jobs) >= self.cfg.max_queue
 
     def submit(self, kind: str, msg: Incoming) -> ReplyJob | None:
         """Queue a reply. None if an existing queued reply already covers this message.
 
-        Each person gets their own reply, so when several people play with Whiskers at once, nobody's
-        interaction is lost in someone else's. Messages someone sends while their reply waits are answered
+        Each person gets their own place in the queue, so when several people play with Whiskers at once, nobody's
+        interaction is lost in someone else's; when a reply's turn comes, the others waiting in that channel are
+        answered in it too (respond, _fold_waiting). Messages someone sends while their reply waits are answered
         together in it."""
         key = (msg.channel_id, msg.author_id if kind in ("direct", "home") else 0)
         room = self._jobs.get((msg.channel_id, 0))
@@ -615,8 +609,11 @@ class Brain:
         """Think of a reply and hand it to `deliver`, which posts it and returns the new message's ID.
         `react` (message ID, emoji) puts an emoji on the message it answers when Whiskers feels strongly about it.
 
-        The turn is held until the reply is posted, so the next queued reply can see it. "typing..." shows from the moment someone is waiting for an answer, not only once the model starts, so a queue of replies doesn't look like Whiskers ignoring them.
+        The turn is held until the reply is posted, so the next queued reply can see it. "typing..." shows from the moment someone is waiting for an answer, not only once the model starts, so a queue of replies doesn't look like Whiskers ignoring them. A job that another reply answers (_fold_waiting) is cancelled there and returns None, so its "typing..." stops and it gives up its place at once.
         """
+        if job.cancelled:
+            return None
+        job.task = asyncio.current_task()
         try:
             async with AsyncExitStack() as stack:
                 if job.kind != "mischief":  # something he starts himself can still be cancelled by someone speaking first
@@ -625,6 +622,7 @@ class Brain:
                     if job.cancelled or self.already_answered(job):
                         return None
                     job.started = True
+                    together = self._fold_waiting(job)
                     waited = time.monotonic() - job.queued_at
                     if waited >= 1:
                         log.info("Answering %s in %s after %.0fs in the queue (%d more waiting).",
@@ -639,30 +637,51 @@ class Brain:
                         message_id = await deliver(text)
                         posted.append(message_id)
                         if message_id is not None:
-                            self.mark_posted(job.message.channel_id, message_id, time.time(),
-                                             0 if job.kind == "mischief" else job.message.author_id)
+                            self.mark_posted(job.message.channel_id, message_id, time.time())
 
                     # The message is posted as soon as it's written; compose finishes Whiskers' notes after.
-                    text = await self.compose(job.message, job.kind, ready=post, react=react)
+                    text = await self.compose(job.message, job.kind, ready=post, react=react,
+                                              also=[j.message for j in together])
                     message_id = posted[0] if posted else None
                     if message_id is not None:
                         await self.record_own_message(job.message, message_id, text, time.time(),
                                                       unprompted=job.kind == "mischief", called=job.kind == "direct")
                         channel = job.message.channel_id
                         read = max(self._read_upto.get(channel, 0), job.message.message_id)
-                        person = (channel, job.message.author_id)
-                        self._answered_upto[person] = max(self._answered_upto.get(person, 0), read)
+                        for answered in [job, *together]:
+                            person = (channel, answered.message.author_id)
+                            self._answered_upto[person] = max(self._answered_upto.get(person, 0), read)
                         if self.scheduler.pending_replies <= 1:  # nobody else is waiting: get the next reply ready
                             try:
                                 await self.prepare_next(job.message)
                             except Exception as error:  # only a head start; the next reply works without it
                                 log.warning("Couldn't get the next reply ready: %s", error)
                     return text
+        except asyncio.CancelledError:
+            if not (job.folded and not job.started):
+                raise
+            if job.task is not None:
+                job.task.uncancel()  # the cancel was _fold_waiting's, not someone stopping the bot
+            return None
         finally:
             if self._jobs.get(job.key) is job:
                 del self._jobs[job.key]
             if job.kind == "mischief":  # a no-op once the opener is recorded
                 self._drop_unstarted_arc(job.message.channel_id)
+
+    def _fold_waiting(self, job: ReplyJob) -> list[ReplyJob]:
+        """The other people waiting for an answer in this channel, oldest first and at most ANSWERED_TOGETHER - 1, taken out of the queue so this reply answers them too. Answered one by one, the second person in a group waited a whole reply longer (about a minute on a CPU); one message that reacts to each of them is quicker for everyone and reads like a cat in a busy room. Someone who writes again after this starts waits for their own reply."""
+        if job.kind not in ("direct", "home"):
+            return []
+        waiting = sorted((j for j in self._jobs.values() if j is not job and j.key[0] == job.key[0]
+                          and j.kind in ("direct", "home") and not j.started and not j.cancelled),
+                         key=lambda j: j.queued_at)[:ANSWERED_TOGETHER - 1]
+        for other in waiting:
+            other.cancelled = other.folded = True
+            del self._jobs[other.key]
+            if other.task is not None and other.task is not asyncio.current_task():
+                other.task.cancel()  # stop its "typing..." and give up its place in the queue now
+        return waiting
 
     def already_answered(self, job: ReplyJob) -> bool:
         """True if Whiskers posted after this message while the job waited, so a second reply would be a repeat.
@@ -685,7 +704,7 @@ class Brain:
                                   scene=self._unsaved_scene.pop(msg.channel_id, ""),
                                   now=self._unsaved_now.pop(msg.channel_id, ""))
         now = time.time()
-        self.mark_posted(msg.channel_id, message_id, created_at, 0 if unprompted else msg.author_id)
+        self.mark_posted(msg.channel_id, message_id, created_at)
         if called:
             self._follow_up[(msg.channel_id, msg.author_id)] = now
         self._last_own[msg.channel_id] = message_id
@@ -696,14 +715,11 @@ class Brain:
         if msg.guild_id:
             await self.db.count_cat_message(msg.guild_id)
 
-    def mark_posted(self, channel_id: int, message_id: int, at: float, answered: int = 0) -> None:
-        """Whiskers' message is the channel's newest from the moment it's out, not from when the model has finished its notes about 15 seconds later: until then, someone answering it ("Judas") looked like people talking to each other and got no reply. A message someone sent meanwhile stays the newest. `answered` is the person it answered (0 for something he started himself)."""
+    def mark_posted(self, channel_id: int, message_id: int, at: float) -> None:
+        """Whiskers has spoken in the channel from the moment his message is out, not from when the model has finished its notes about 15 seconds later, so the gap before he chimes in again counts from then. A message someone sent meanwhile stays the newest."""
         self._last_spoke[channel_id] = max(self._last_spoke.get(channel_id, 0.0), at)
-        if answered:
-            self._answered_at[(channel_id, answered)] = max(self._answered_at.get((channel_id, answered), 0.0), at)
         if message_id >= self._last_message.get(channel_id, 0):
             self._last_message[channel_id] = message_id
-            self._last_author[channel_id] = self.user_id
 
     # ---- writing a reply ----
 
@@ -782,11 +798,17 @@ class Brain:
     def memory_note(memory: Memory, now: float) -> str:
         return f"You remember ({ago(now - memory.created_at)}): {memory.content}"
 
+    @staticmethod
+    def belongings_note(things: list[Belonging]) -> str:
+        """His things in one line, newest first: they're his whether or not anyone brings them up, and a cat uses his own tree and bed."""
+        items = "; ".join(f"{b.item} (from {b.giver_name})" if b.giver_name else b.item for b in things)
+        return f"Your own things, gifts you keep: {items}. They're yours to use when it fits."
+
     def context_notes(self, owner_id: int, profiles: list[Profile], memories: list[Memory], scene: str | None = None,
                       repeating: list[str] | None = None, news: list[str] | None = None,
                       now: float | None = None, quiet: bool = False, mischief: str = "", doing: str = "",
                       opening: str = "", left: str = "", wants: str = "", game: str = "",
-                      fixation: str = "") -> list[str]:
+                      fixation: str = "", belongings: list[Belonging] | None = None, sound: str = "") -> list[str]:
         """What Whiskers knows going into its next reply: who's around, what it remembers, where things stand.
         None of it depends on the next message, so it can be read ahead of time. The fixation goes last, because it comes and goes between replies and everything after a note that changes has to be read again."""
         now = time.time() if now is None else now
@@ -795,6 +817,8 @@ class Brain:
         if wants:
             notes.append(wants)
         notes += [self.person_note(profile, owner_id, now) for profile in profiles]
+        if belongings:
+            notes.append(self.belongings_note(belongings))
         notes += [self.memory_note(memory, now) for memory in memories]
         notes += news or []
         if scene:
@@ -818,6 +842,9 @@ class Brain:
             notes.append(f"Your last messages began with {opening}. Start this one with something you actively do.")
         if repeating:
             notes.append(f"You've been repeating yourself ({', '.join(repeating)}). Do something different this time.")
+        if sound:
+            notes.append(f"You've said {sound} in each of your last few messages. Make a different sound this time (a "
+                         "chirp, a trill, a meow, a purr, a yowl or a hiss, whatever fits) or none at all.")
         if quiet:
             notes.append("You haven't made a sound out loud in a while. A mrrp, meow, chirp or hiss would fit if the "
                          "moment calls for one.")
@@ -830,14 +857,27 @@ class Brain:
         return notes
 
     def reply_note(self, msg: Incoming, kind: str, can_speak: bool = False, others: list[str] | None = None,
-                   idea: str = "") -> str:
-        """Which message to answer, and how. `others` names the other people around in a home channel, who
-        each get their own reply."""
+                   idea: str = "", also: list[Incoming] | None = None) -> str:
+        """Which message to answer, and how. `others` names the other people around in a home channel who aren't answered in this reply; `also` are other people's messages this one reply answers too."""
         latest = msg.content if len(msg.content) <= 160 else msg.content[:160] + "..."
         feeling = f'Your "feeling" is about {msg.author_name}.'
         said = "replied to your message" if msg.replies_to_me and not msg.mentions_me else "just said or did"
         if msg.owner_id and msg.author_id == msg.owner_id:
             said = f"(your human) {said}"
+        if also and kind in ("direct", "home"):
+            said_by = []
+            for m in [msg, *also]:
+                text = m.content if len(m.content) <= 160 else m.content[:160] + "..."
+                human = " (your human)" if m.owner_id and m.author_id == m.owner_id else ""
+                said_by.append(f'{m.author_name}{human}: "{text}"')
+            how = "in your own way" if can_speak else "with actions and cat sounds but no human words"
+            room = ""
+            if others:
+                room = f" {', '.join(others)} {'is' if len(others) == 1 else 'are'} around too but not part of this."
+            return (f"Several people just said or did something: {'; '.join(said_by)}. Answer all of them in this one "
+                    f"message, {how}: react to each person by name, in the order that makes sense, carrying on from "
+                    f"what's been happening. Keep each person's doings apart: what one did, the others didn't.{room} "
+                    f"{feeling}")
         if kind == "direct" and can_speak:
             return (f'{msg.author_name} {said}: "{latest}". Answer them as {self.name}, carrying on from what\'s been '
                     f"happening. {feeling}")
@@ -849,7 +889,7 @@ class Brain:
             room = ""
             if others:
                 names = others[0] if len(others) == 1 else ", ".join(others[:-1]) + " and " + others[-1]
-                room = (f" {names} {'is' if len(others) == 1 else 'are'} here too and get their own replies, so this "
+                room = (f" {names} {'is' if len(others) == 1 else 'are'} here too, but this "
                         f"one is only for {msg.author_name}. Keep each person's doings apart: what {msg.author_name} "
                         f"did, {msg.author_name} did, not anyone else.")
             return (f'{msg.author_name} {said}: "{latest}". React as a cat would, {how}, carrying on from what\'s '
@@ -902,13 +942,16 @@ class Brain:
         return bool(preset and preset.system_in_first_turn)
 
     async def compose(self, msg: Incoming, kind: str, ready: Callable[[str], Awaitable[None]] | None = None,
-                      react: Callable[[int, str], Awaitable[None]] | None = None) -> str:
+                      react: Callable[[int, str], Awaitable[None]] | None = None,
+                      also: list[Incoming] | None = None) -> str:
         """Write Whiskers' reply to a message.
 
         `ready` is awaited once with the message as soon as the model has written it; the model then
         finishes its private notes (how the person made Whiskers feel) while the message is already posted.
         `react` is awaited with (message ID, emoji) if that feeling shows on the person's message too.
+        `also` are other people's newest messages that this same reply answers (respond folds waiting people in); the feeling is about `msg`'s author.
         """
+        also = also or []
         begun, posted_at = time.monotonic(), None
         journal = await self.db.journal(msg.guild_id)
         rows = self.window(msg.channel_id, await self.db.recent_messages(msg.channel_id, self.cfg.history_messages))
@@ -920,11 +963,14 @@ class Brain:
                 if row.is_self:
                     break
                 since.insert(0, row.author_name)
-        others = self.others_here(msg.channel_id, msg.author_id, msg.created_at) if kind == "home" else []
-        self._read_upto[msg.channel_id] = max([r.message_id for r in rows if not r.is_self] + [msg.message_id])
+        together = {m.author_name for m in also}
+        others = [name for name in self.others_here(msg.channel_id, msg.author_id, msg.created_at)
+                  if name not in together] if kind == "home" else []
+        self._read_upto[msg.channel_id] = max([r.message_id for r in rows if not r.is_self]
+                                              + [m.message_id for m in [msg, *also]])
         earlier = await self.earlier(msg.channel_id, rows)
         system = await self.system_prompt(msg.guild_id, journal)
-        names = sorted({r.author_name for r in rows if not r.is_self} | {msg.author_name})
+        names = sorted({r.author_name for r in rows if not r.is_self} | {msg.author_name} | together)
         now = time.time()
         prepared = self._prepared.pop(msg.channel_id, None)
         if prepared and self._still_fits(prepared, rows, system, now):
@@ -948,7 +994,7 @@ class Brain:
             game = self.active_arc(msg.channel_id)
             idea = game[0].opener if game and game[1] == ARC_BEATS + 1 else self.mischief_idea(
                 [r.content for r in rows if r.is_self][-10:])
-        after.append(self.reply_note(msg, kind, journal.can_speak, others, idea))
+        after.append(self.reply_note(msg, kind, journal.can_speak, others, idea, also))
         slot = await self._ready_slot(msg.channel_id, system)
 
         def finish(raw: str) -> str:
@@ -1063,16 +1109,18 @@ class Brain:
                             self._felt.get(msg.channel_id), reacted, (posted_at or time.monotonic()) - begun,
                             time.monotonic() - begun, f"read {result.prompt_tokens} new prompt tokens "
                             f"({result.cached_tokens} cached), wrote {result.tokens}"
-                            if result.prompt_tokens or result.cached_tokens else "")  # only llama-server reports them
+                            if result.prompt_tokens or result.cached_tokens else "",  # only llama-server reports them
+                            [m.author_name for m in also])
         except Exception:
             log.exception("Couldn't write the chat log entry for %s's message", msg.author_name)
         return text
 
     def _log_reply(self, msg: Incoming, kind: str, told: list[str], earlier: list[str], since: list[str], raw: str,
                    posted: str, felt: tuple | None, reacted: str, posted_after: float, done_after: float,
-                   tokens: str = "") -> None:
+                   tokens: str = "", also: list[str] | None = None) -> None:
         """One entry in the chat log for a reply: what he was told, what the model wrote and what was handed to Discord, which doesn't say whether Discord took it (a failed send is in whiskers.log). `tokens` says how much of the prompt was read again: a slow reply with thousands of new tokens lost its cache."""
-        lines = [f"Whiskers {'makes trouble for' if kind == 'mischief' else 'answers'} {msg.author_name} in #{msg.channel_id} ({kind}"
+        who = " and ".join([msg.author_name, *(also or [])])
+        lines = [f"Whiskers {'makes trouble for' if kind == 'mischief' else 'answers'} {who} in #{msg.channel_id} ({kind}"
                  + (f", {len(since)} new messages" if len(since) > 1 else "") + ")"]
         if earlier:
             lines.append("  earlier scene notes: " + " | ".join(one_line(scene, 200) for scene in earlier))
@@ -1157,6 +1205,8 @@ class Brain:
         # Two passive openings in a row ("tilts his head...", "looks at...") are the model running out of ideas.
         starts = [PASSIVE_START.match(m) for m in own[-2:]]
         opening = " and ".join(f'"{m.group(1).lower()}"' for m in starts) if len(own) >= 2 and all(starts) else ""
+        sound = same_sound(own)
+        belongings = await self.db.belongings(guild_id, BELONGINGS_IN_NOTES) if guild_id else []
         news = [n for p in profiles if (n := self._news.pop((guild_id, p.user_id), None))]
         # Now and then Whiskers starts something himself instead of only answering (/whiskers mischief).
         level = MISCHIEF.get((await self.db.guild_settings(guild_id)).mischief) if guild_id else None
@@ -1169,7 +1219,7 @@ class Brain:
         playing = arc_note(game[0]) if level and game and game[1] <= ARC_BEATS else ""
         notes = self.context_notes(owner_id, profiles, memories, scene, repeating, news, quiet=quiet,
                                    mischief=mischief, doing=doing, opening=opening, left=left, wants=wants,
-                                   game=playing, fixation=fixation)
+                                   game=playing, fixation=fixation, belongings=belongings, sound=sound)
         return notes, {p.user_id for p in profiles}, {m.id for m in memories}
 
     def _still_fits(self, prepared: Prepared, rows: list[StoredMessage], system: str, now: float) -> bool:
@@ -1278,7 +1328,7 @@ class Brain:
     # ---- background chores: memories and growing up ----
 
     async def next_chore(self, journal: bool = True, warm_up: bool = True) -> Callable[[], Awaitable[object]] | None:
-        """The next background chore, or None. `journal` and `warm_up` False leave out updating the journal and warming up a slot (bot.py decides when each may run)."""
+        """The next background chore, or None: warming up a slot, the journal, memories, and once per server a look through old memories for gifts. `journal` and `warm_up` False leave out updating the journal and warming up a slot (bot.py decides when each may run)."""
         cold = await self._cold_slot() if warm_up else None
         if cold:
             return lambda: self._warm_up(*cold)
@@ -1289,6 +1339,9 @@ class Brain:
         rows = await self.db.summary_batch()
         if rows:
             return lambda: self.summarize(rows)
+        unchecked = await self.db.gifts_unchecked()
+        if unchecked:
+            return lambda: self.find_old_gifts(unchecked[0])
         return None
 
     async def _cold_slot(self) -> tuple[int, str] | None:
@@ -1324,10 +1377,11 @@ class Brain:
         guild_id, channel_id = rows[0].guild_id, rows[0].channel_id
         slot = self.llm.slot_for(CHORES)
         known = [m.content for m in await self.db.recent_memories(guild_id, REMEMBERED_FOR_SUMMARY)]
+        owned = [b.item for b in await self.db.belongings(guild_id, BELONGINGS_KEPT)]
         try:
             self.llm.forget_prefix(slot)
             result = await self.llm.chat(
-                summary_messages(self.name, transcript(rows, self.name), self.pronouns, known), max_tokens=350,
+                summary_messages(self.name, transcript(rows, self.name), self.pronouns, known, owned), max_tokens=400,
                 temperature=0.3, json_schema=SUMMARY_SCHEMA, slot=slot,
             )
         except LLMError as error:
@@ -1353,23 +1407,80 @@ class Brain:
         facts = data.get("facts") if isinstance(data.get("facts"), list) else []
         said = "; ".join(f"{i.get('person')}: {i.get('fact')}" for i in facts[:10]
                          if isinstance(i, dict) and i.get("person") and i.get("fact"))
-        self._chat("#%s Whiskers writes a memory of the last %d messages: %s%s", channel_id, len(rows),
+        kept = await self._keep_gifts(guild_id, data.get("gifts"), people, rows[-1].created_at)
+        self._chat("#%s Whiskers writes a memory of the last %d messages: %s%s%s", channel_id, len(rows),
                    one_line(summary) if len(summary) >= 12 else "(nothing worth remembering)",
-                   " | facts: " + one_line(said, 400) if said else "")
+                   " | facts: " + one_line(said, 400) if said else "",
+                   " | keeps: " + one_line("; ".join(kept), 300) if kept else "")
         for item in facts[:10]:
             if not isinstance(item, dict):
                 continue
-            person = str(item.get("person") or "").strip().lstrip("@").lower()
+            user_id = self._who(item.get("person"), people)
             fact = str(item.get("fact") or "").strip()
-            user_id = people.get(person) or next(
-                (uid for name, uid in people.items() if person and (name.startswith(person) or person.startswith(name))),
-                None,
-            )
             if user_id and fact:
                 await self.db.add_facts(guild_id, user_id, [fact])
         await self.db.mark_summarized([r.id for r in rows])
         log.info("Wrote a memory for channel %s: %s", channel_id, summary or "(nothing worth remembering)")
         return summary if len(summary) >= 12 else None
+
+    @staticmethod
+    def _who(person: object, people: dict[str, int]) -> int | None:
+        """The user id of a person the model named ("Kenobi" for "General Kenobi"), from `people` (lowercase name to id), or None."""
+        person = str(person or "").strip().lstrip("@").lower()
+        if not person:
+            return None
+        return people.get(person) or next(
+            (uid for name, uid in people.items() if name.startswith(person) or person.startswith(name)), None,
+        )
+
+    async def _keep_gifts(self, guild_id: int, gifts: object, people: dict[str, int], at: float,
+                          limit: int = 5) -> list[str]:
+        """Add what the model found people gave Whiskers to his things, at most `limit` of them. Returns what was added, as kept ("thing (from name)"). The giver is kept only when they're someone in the chat, so forgetting a person takes their gifts with them."""
+        valid = [g for g in (gifts if isinstance(gifts, list) else [])
+                 if isinstance(g, dict) and isinstance(g.get("item"), str) and g["item"].strip()]
+        kept: list[str] = []
+        for gift in valid[:limit]:
+            profile = await self.db.profile(guild_id, self._who(gift.get("person"), people) or 0)
+            giver_id, giver = (profile.user_id, profile.name) if profile else (0, "")
+            item = await self.db.add_belonging(guild_id, gift["item"], giver_id, giver, at)
+            if item:
+                kept.append(f"{item} (from {giver})" if giver else item)
+                log.info("Whiskers keeps %s in guild %s.", kept[-1], guild_id)
+        return kept
+
+    async def find_old_gifts(self, guild_id: int) -> list[str]:
+        """Read his memories once for the gifts people gave him before he kept a list of his things, so the cat tree he got last week isn't lost. Of his OLD_GIFTS_READ newest memories, the OLD_GIFTS_SHOWN newest that mention giving are shown to the model; with none, no model call is made. An error or an answer that can't be read is tried again later, as memories are, and after three the server counts as checked so the chores move on. Returns what was added."""
+        memories = [m for m in await self.db.recent_memories(guild_id, OLD_GIFTS_READ)
+                    if GIFT_WORDS.search(m.content)][-OLD_GIFTS_SHOWN:]
+        kept: list[str] = []
+        if memories:
+            people = {p.name.lower(): p.user_id for p in await self.db.people(guild_id, 50)}
+            slot = self.llm.slot_for(CHORES)
+            self.llm.forget_prefix(slot)
+            owned = [b.item for b in await self.db.belongings(guild_id, BELONGINGS_KEPT)]
+            key = ("gifts", guild_id)
+            try:
+                result = await self.llm.chat(old_gifts_messages(self.name, [m.content for m in memories], owned),
+                                             max_tokens=600, temperature=0.2, json_schema=OLD_GIFTS_SCHEMA, slot=slot)
+                data = parse_json(result.text)
+                if not isinstance(data, dict):
+                    raise LLMError(f"the gifts answer couldn't be read: {result.text[:200]!r}")
+            except LLMError as error:
+                if transient_cause(error) is not None:
+                    raise  # the AI server couldn't be reached: that doesn't count as a failed try
+                failures = self._chore_failures[key] = self._chore_failures.get(key, 0) + 1
+                if failures < 3:
+                    raise
+                log.warning("Giving up on looking for old gifts in guild %s: %s", guild_id, error)
+                await self.db.mark_gifts_checked(guild_id)
+                return []
+            # Dated by the oldest of these memories, so anything given since comes before them in his notes.
+            kept = await self._keep_gifts(guild_id, data.get("gifts"), people, memories[0].created_at,
+                                          limit=BELONGINGS_KEPT)
+            self._chat("Whiskers looks through %d old memories for gifts: %s", len(memories),
+                       one_line("; ".join(kept), 400) if kept else "(nothing new)")
+        await self.db.mark_gifts_checked(guild_id)
+        return kept
 
     async def reflect(self, guild_id: int, reason: str = "evolved") -> str | None:
         """Let the server's influence rewrite Whiskers' journal. Returns the new journal, or None.
