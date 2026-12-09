@@ -2,7 +2,9 @@
 import asyncio
 import json
 
-from test_brain import brain_with, incoming
+import pytest
+from test_brain import FakeLLM, brain_with, incoming
+from whiskers.llm import LLMError
 from whiskers.db import BELONGINGS_KEPT, Database, GuildSettings, same_item
 from whiskers.prompts import old_gifts_messages, summary_messages
 
@@ -10,9 +12,14 @@ from whiskers.prompts import old_gifts_messages, summary_messages
 def test_the_same_thing_written_twice_is_one_thing():
     assert same_item("a big fluffy bed", "fluffy bed")
     assert same_item("cat tree", "a large cat tree house") or same_item("a large cat tree", "cat tree")
-    assert same_item("toy mouse", "the robotic mouse")
+    assert same_item("feather wand", "a feather wand toy")
     assert not same_item("feather wand", "fish toy")
     assert not same_item("big fluffy bed", "fluffy mouse")
+    # Whole words, and a word that tells two things apart keeps them apart (found in review).
+    for a, b in (("a bow", "a bowl"), ("a cap", "a cape"), ("a fan", "a fancy collar"), ("a mat", "a heated mattress"),
+                 ("a box", "a toybox"), ("a red ball", "a blue ball"), ("a feather toy", "a squeaky toy"),
+                 ("a collar with a bell", "a ball with a bell"), ("toy mouse", "robotic mouse"), ("the", "a")):
+        assert not same_item(a, b), (a, b)
 
 
 def test_his_things_are_kept_once_newest_first_and_capped(tmp_path):
@@ -118,6 +125,163 @@ def test_a_long_description_is_cut_at_a_word(tmp_path):
                                   "thing a giant scratching post", 7, "Brandon", 100.0)
         item = (await db.belongings(1))[0].item
         assert len(item) <= 60 and item == "a large tree cat house with multiple little houses on"
+        await db.close()
+
+    asyncio.run(go())
+
+
+def test_a_gift_older_than_all_he_keeps_is_not_reported_as_kept(tmp_path):
+    async def go():
+        db = Database(tmp_path / "t.db")
+        await db.connect()
+        for i in range(BELONGINGS_KEPT):
+            assert await db.add_belonging(1, f"toy {chr(97 + i) * 3}", 0, "", 100.0 + i)
+        assert await db.add_belonging(1, "an old blanket", 7, "Brandon", 5.0) is None  # dropped at once: not "kept"
+        assert len(await db.belongings(1, 100)) == BELONGINGS_KEPT
+        await db.close()
+
+    asyncio.run(go())
+
+
+def test_only_your_own_gifts_are_shown_to_you(tmp_path):
+    async def go():
+        db = Database(tmp_path / "t.db")
+        await db.connect()
+        await db.add_belonging(1, "cat tree", 7, "Brandon", 100.0)
+        await db.add_belonging(1, "feather wand", 8, "Angel", 200.0)
+        await db.add_belonging(1, "red collar", 0, "", 300.0)
+        assert await db.gifts_from(1, 8) == ["feather wand"]
+        assert await db.gifts_from(1, 9) == []
+        await db.close()
+
+    asyncio.run(go())
+
+
+def test_what_the_model_says_was_given_is_checked_before_it_is_kept(cfg, tmp_path):
+    async def go():
+        brain = brain_with(cfg, tmp_path, "{}")
+        await brain.db.connect()
+        await brain.db.touch_profile(1, 7, "Brandon", chatted=True)
+        people = {"brandon": 7, "general kenobi": 8}
+        assert brain._who("", people) is None and brain._who(None, people) is None  # nobody, not the first person
+        assert brain._who("Kenobi", people) is None and brain._who("General", people) == 8
+        gifts = [None, 5, {"item": ["yarn"]}, {"item": "   "}, {"person": "", "item": "a ribbon"},
+                 {"person": "Brandon", "item": "a large tree cat house with multiple little houses on various branches"},
+                 {"person": "Brandon", "item": "a bell"}, {"person": "Brandon", "item": "a cardboard box"},
+                 {"person": "Brandon", "item": "a sock"}, {"person": "Brandon", "item": "a cork"},
+                 {"person": "Brandon", "item": "a straw"}]
+        kept = await brain._keep_gifts(1, gifts, people, 100.0)
+        # Bad entries don't use up the five; the giverless ribbon keeps no name; the long one is shown as kept (cut).
+        assert kept == ["a ribbon", "a large tree cat house with multiple little houses on (from Brandon)",
+                        "a bell (from Brandon)", "a cardboard box (from Brandon)", "a sock (from Brandon)"]
+        assert await brain._keep_gifts(1, "a bow", people, 100.0) == []
+        await brain.db.close()
+
+    asyncio.run(go())
+
+
+def test_the_memory_writer_is_told_what_he_already_has(cfg, tmp_path):
+    async def go():
+        brain = brain_with(cfg, tmp_path, json.dumps({"summary": "", "facts": [], "gifts": []}))
+        await brain.db.connect()
+        await brain.db.add_belonging(1, "a big cat tree", 7, "Brandon", 100.0)
+        for i in range(3):
+            await brain.observe(incoming(f"*waves {i}*", author=7, message_id=600 + i), GuildSettings(), 0)
+        await brain.summarize(await brain.db.recent_messages(10, 10))
+        assert "already has: a big cat tree" in brain.llm.calls[-1][0][-1]["content"]
+        await brain.db.close()
+
+    asyncio.run(go())
+
+
+def test_only_the_newest_five_things_go_in_the_notes(cfg, tmp_path):
+    async def go():
+        brain = brain_with(cfg, tmp_path, "*stretches* mrrp")
+        await brain.db.connect()
+        for i in range(8):
+            await brain.db.add_belonging(1, f"toy {chr(97 + i) * 3}", 0, "", 100.0 + i)
+        msg = incoming("*waves*", author=8, message_id=700, mentions_me=True)
+        await brain.observe(msg, GuildSettings(), 0)
+        await brain.compose(msg, "direct")
+        prompt = brain.llm.calls[-1][0][-1]["content"]
+        assert "toy hhh; toy ggg; toy fff; toy eee; toy ddd." in prompt and "toy ccc" not in prompt
+        await brain.db.close()
+
+    asyncio.run(go())
+
+
+class FailingLLM(FakeLLM):
+    """Fails with a lasting error (not a lost connection) until `fails` runs out, then answers."""
+
+    def __init__(self, reply, fails):
+        super().__init__(reply)
+        self.fails = fails
+
+    async def answer(self, messages, kwargs):
+        self.calls.append((messages, kwargs))
+        if self.fails:
+            self.fails -= 1
+            raise LLMError("HTTP 500: grammar")
+        return self.reply
+
+
+def test_the_old_gift_pass_gives_up_after_three_failures_and_moves_on(cfg, tmp_path):
+    async def go():
+        brain = brain_with(cfg, tmp_path, "")
+        brain.llm = FailingLLM(json.dumps({"gifts": [{"person": "Angel", "item": "feather wand"}]}), fails=5)
+        await brain.db.connect()
+        await brain.db.add_memory(1, 10, "Angel gave Whiskers a feather wand.", [], 200.0)
+        await brain.db.add_memory(2, 20, "Bob bought Whiskers a ball.", [], 200.0)
+        for _ in range(2):
+            with pytest.raises(LLMError):
+                await brain.find_old_gifts(1)
+            assert 1 in await brain.db.gifts_unchecked()  # tried again later
+        assert await brain.find_old_gifts(1) == [] and await brain.db.gifts_unchecked() == [2]  # given up: next server
+        await brain.db.close()
+
+    asyncio.run(go())
+
+
+def test_an_old_gift_answer_that_cant_be_read_is_tried_again(cfg, tmp_path):
+    async def go():
+        brain = brain_with(cfg, tmp_path, '{"gifts": [{"person": "Angel", "item": "feather')  # cut off mid-way
+        await brain.db.connect()
+        await brain.db.add_memory(1, 10, "Angel gave Whiskers a feather wand.", [], 200.0)
+        with pytest.raises(LLMError):
+            await brain.find_old_gifts(1)
+        assert await brain.db.gifts_unchecked() == [1]
+        brain.llm.reply = json.dumps({"gifts": [{"person": "Angel", "item": "feather wand"}]})
+        await brain.db.add_memory(1, 10, "Whiskers napped.", [], 300.0)
+        await brain.db.add_memory(1, 10, "Brandon got Whiskers a new bed.", [], 250.0)
+        assert await brain.find_old_gifts(1) == ["feather wand"]
+        # Dated by the oldest memory shown, so gifts written since come first in his notes.
+        assert (await brain.db.belongings(1))[0].given_at == 200.0
+        await brain.db.close()
+
+    asyncio.run(go())
+
+
+def test_the_old_gift_search_finds_common_ways_of_saying_it():
+    from whiskers.brain import GIFT_WORDS
+
+    for text in ("Alice got Whiskers a new bed.", "Bob handed Whiskers a feather wand.", "Carol made Whiskers a castle.",
+                 "Bob set up a scratching post for Whiskers.", "Whiskers got a new collar from Dan.",
+                 "Angel gave him a fish toy.", "Brandon bought a cat tree.", "Whiskers received a ribbon."):
+        assert GIFT_WORDS.search(text), text
+    for text in ("Whiskers was present when Bob left.", "Whiskers wouldn't give up the sunny spot.", "Whiskers napped."):
+        assert not GIFT_WORDS.search(text), text
+
+
+def test_a_simulation_scene_starts_without_earlier_scenes_gifts(tmp_path):
+    from whiskers.simulate import _seed_people
+
+    async def go():
+        db = Database(tmp_path / "t.db")
+        await db.connect()
+        await db.add_belonging(1, "catnip mouse", 7, "Brandon", 100.0)
+        people = {who: (10 + i, who.title()) for i, who in enumerate(("owner", "friend", "regular", "mod", "shy"))}
+        await _seed_people(db, 1, people, {})
+        assert await db.belongings(1) == []
         await db.close()
 
     asyncio.run(go())

@@ -38,7 +38,7 @@ PRESENCE_EVERY = 30  # seconds between checks of the status Discord shows
 
 
 def chore_rules(idle: float, put_off: float, busy: bool) -> tuple[bool, bool, bool]:
-    """What the chore loop may do, given how long since the last reply, how long the chores due have been put off and whether anyone is waiting: (a memory chore takes its turn now, the journal may be updated, a chore may start)."""
+    """What the chore loop may do, given how long since the last reply, how long the chores due have been put off and whether anyone is waiting: (a memory chore, writing memories or the one-time look for old gifts, takes its turn now, the journal may be updated, a chore may start)."""
     force = put_off > CHORE_FORCE_AFTER and not busy
     start = idle >= (CHORE_SHORT_QUIET if put_off > CHORE_OVERDUE else CHORE_AFTER_QUIET)
     return force, idle >= JOURNAL_AFTER_QUIET, start
@@ -175,8 +175,8 @@ class WhiskersBot(commands.Bot):
                 if force:
                     chore = await self.brain.next_chore(journal=False, warm_up=False)
                     if chore is not None:
-                        log.info("Whiskers has been too busy to write memories for %.0f minutes, so it takes its "
-                                 "turn now.", put_off / 60)
+                        log.info("Whiskers has been too busy for its memory chores (memories, old gifts) for %.0f "
+                                 "minutes, so it takes its turn now.", put_off / 60)
                         if await self.scheduler.run_chore(chore, take_turn=True):
                             waiting_since = None
                             outage.record_recovery()

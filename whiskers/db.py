@@ -288,16 +288,14 @@ def retold(new: str, old: str) -> bool:
     return len(fresh) >= 5 and len(fresh & known) / len(fresh) >= 0.8
 
 
-ITEM_LEAD = re.compile(r"^(?:(?:a|an|the|his|her|their|new|brand[- ]new|own)\s+)+", re.I)
+ITEM_FILLER = frozenset("a an the his her their its new brand own with of for and in on".split())
 
 
 def same_item(a: str, b: str) -> bool:
-    """Whether two of his things are the same one, written differently: "a big fluffy bed" and "fluffy bed", "cat tree" and "a large cat tree house". Two things with the same last word ("toy mouse", "robotic mouse") count as one, so a gift mentioned twice isn't kept twice."""
-    a, b = (ITEM_LEAD.sub("", text.lower().strip(" .")) for text in (a, b))
-    if similar(a, b):
-        return True
-    last = [re.findall(r"[a-z]+", text)[-1:] for text in (a, b)]
-    return bool(last[0]) and last[0] == last[1]
+    """Whether two of his things are the same one, written differently: every word of the shorter description is in the longer one ("fluffy bed" and "a big fluffy bed", "cat tree" and "a large cat tree house"). Whole words only, so "a bow" isn't "a bowl", and a word that tells them apart keeps them apart ("a red ball", "a blue ball")."""
+    words = [{w for w in re.findall(r"[a-z]+", text.lower()) if w not in ITEM_FILLER} for text in (a, b)]
+    shorter, longer = sorted(words, key=len)
+    return bool(shorter) and shorter <= longer
 
 
 FILLER = frozenset("being getting having with from that this into onto over under about after before their there "
@@ -596,26 +594,28 @@ class Database:
     # ---- his things ----
 
     async def add_belonging(self, guild_id: int, item: str, giver_id: int, giver_name: str,
-                            given_at: float | None = None) -> bool:
-        """Keep something someone gave Whiskers. Returns False if he already has it (same_item) or it's too short to be a thing. Only the newest BELONGINGS_KEPT are kept: a cat loses the odd toy under the couch."""
+                            given_at: float | None = None) -> str | None:
+        """Keep something someone gave Whiskers. Returns the thing as kept (cut to ITEM_LENGTH), or None if he already has it (same_item), it's too short to be a thing, or it's older than all of the newest BELONGINGS_KEPT, which are all that's kept: a cat loses the odd toy under the couch."""
         item = " ".join(item.split()).strip(" .")
         if len(item) > ITEM_LENGTH:  # every reply's notes carry it: a few words, cut at a word
             item = item[:ITEM_LENGTH].rsplit(" ", 1)[0].rstrip(",;")
         if len(item) < 3:
-            return False
+            return None
         if any(same_item(item, old.item) for old in await self.belongings(guild_id, BELONGINGS_KEPT)):
-            return False
-        await self.conn.execute(
+            return None
+        cur = await self.conn.execute(
             "INSERT INTO belongings (guild_id, item, giver_id, giver_name, given_at) VALUES (?, ?, ?, ?, ?)",
             (guild_id, item, giver_id, giver_name if giver_id else "", given_at or time.time()),
         )
+        new_id = cur.lastrowid
         await self.conn.execute(
             "DELETE FROM belongings WHERE guild_id = ? AND id NOT IN "
             "(SELECT id FROM belongings WHERE guild_id = ? ORDER BY given_at DESC, id DESC LIMIT ?)",
             (guild_id, guild_id, BELONGINGS_KEPT),
         )
         await self.conn.commit()
-        return True
+        async with self.conn.execute("SELECT 1 FROM belongings WHERE id = ?", (new_id,)) as cur:
+            return item if await cur.fetchone() else None
 
     async def belongings(self, guild_id: int, limit: int = 8) -> list[Belonging]:
         """His things, newest first."""
@@ -624,6 +624,10 @@ class Database:
         ) as cur:
             return [Belonging(r["id"], r["item"], r["giver_id"], r["giver_name"], r["given_at"])
                     for r in await cur.fetchall()]
+
+    async def gifts_from(self, guild_id: int, user_id: int) -> list[str]:
+        """The things one person gave him, newest first: what /cat memories shows them, and only them."""
+        return [b.item for b in await self.belongings(guild_id, BELONGINGS_KEPT) if b.giver_id == user_id]
 
     async def gifts_unchecked(self) -> list[int]:
         """Servers whose memories from before Whiskers kept his things haven't been read for gifts yet (Brain.find_old_gifts)."""

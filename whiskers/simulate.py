@@ -605,10 +605,10 @@ def checks(reply: str, raw: str, earlier: list[str], ignore: set[str] = frozense
 
 async def _seed_people(db: Database, guild_id: int, people: dict[str, tuple[int, str]], setup: dict[str, dict]
                        ) -> list[str]:
-    """Start a scene with everyone's history as SETUPS says, and no memories from earlier scenes.
+    """Start a scene with everyone's history as SETUPS says, and no memories or gifts from earlier scenes.
     Returns lines describing it."""
-    await db.conn.execute("DELETE FROM profiles WHERE guild_id = ?", (guild_id,))
-    await db.conn.execute("DELETE FROM memories WHERE guild_id = ?", (guild_id,))
+    for table in ("profiles", "memories", "belongings"):
+        await db.conn.execute(f"DELETE FROM {table} WHERE guild_id = ?", (guild_id,))
     now, described = time.time(), []
     for who in [*DEFAULT_SEEDS, *(w for w in setup if w not in DEFAULT_SEEDS)]:
         seed = {**DEFAULT_SEEDS.get(who, {}), **setup.get(who, {})}

@@ -96,7 +96,8 @@ EARLIER_NOTES = 10  # scene notes from before the chat the model sees, so what h
 MEMORIES_IN_NOTES = 3  # memories in a reply's notes: the author's newest and the ones that match what's being said
 FACTS_IN_NOTES = 5  # lasting facts about each person in the notes
 BELONGINGS_IN_NOTES = 5  # his newest things (gifts he keeps) in every reply's notes, so a cat tree isn't forgotten when nobody says "tree"
-OLD_GIFTS_READ = 30  # memories, newest first, read once for gifts given before he kept a list of his things
+OLD_GIFTS_READ = 200  # his newest memories looked through once for gifts given before he kept a list of his things...
+OLD_GIFTS_SHOWN = 40  # ...and the newest of those that mention giving, which the model reads
 REMEMBERED_FOR_SUMMARY = 5  # his newest memories, shown to the memory writer so it doesn't write the same moment twice
 SPEECH_MIN_REFLECTIONS = 5  # journal updates before Whiskers may learn to communicate
 
@@ -168,11 +169,11 @@ FOLLOW_UP_WINDOW = 90  # seconds after Whiskers answered someone who called him.
 FOLLOW_UP_CHANCE = 0.5  # ...that their next message, if it isn't for someone else, gets an answer too
 ROOM_WINDOW = 5 * 60  # someone who wrote in a channel within this is still around
 ANSWERED_TOGETHER = 3  # people waiting in one channel whom a single reply answers at once (Brain.respond)
+# A memory that may be about a gift, so the one-time read of old memories (find_old_gifts) only shows the model those.
+GIFT_WORDS = re.compile(r"\b(gave|give[sn]|gift\w*|bought|brought|received|handed|got (\w+ )?(a|an|some|new)|"
+                        r"made \w+ (a|an)|set up|present(ed|s))\b", re.I)
 # Roleplay that sets a scene even without naming Whiskers: an action in *asterisks* or _underscores_, or
 # someone narrating what they do ("I put him in the tub").
-# A memory that may be about a gift, so the one-time read of old memories (find_old_gifts) only shows the model those.
-GIFT_WORDS = re.compile(r"\b(gave|give[sn]?|gift\w*|bought|brought|received|got (him|her|it) (a|an|some)|"
-                        r"present(ed|s)?)\b", re.I)
 ROLEPLAY = re.compile(r"\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w)|^\s*(i|we)\s+\w+.*\b(him|his|her|the cat|kitty)\b", re.I)
 
 
@@ -353,7 +354,7 @@ class Brain:
         self._answered_upto: dict[tuple[int, int], int] = {}
         self._room: dict[int, dict[int, tuple[str, float]]] = {}  # channel -> who wrote recently: (name, when)
         self._window_start: dict[int, int] = {}
-        self._chore_failures: dict[int, int] = {}
+        self._chore_failures: dict[int | tuple[str, int], int] = {}  # a memory chunk's first row, or ("gifts", guild)
         self.logs_chat = True  # false for a simulation's made-up chat, which has its own transcript
         self._mischief_at: dict[int, float] = {}  # channel -> when Whiskers last tried starting something there
         # channel -> (the game he started, his messages left in it, when it started); in memory only, so a restart ends it
@@ -1420,34 +1421,50 @@ class Brain:
             (uid for name, uid in people.items() if name.startswith(person) or person.startswith(name)), None,
         )
 
-    async def _keep_gifts(self, guild_id: int, gifts: object, people: dict[str, int], at: float) -> list[str]:
-        """Add what the model found people gave Whiskers to his things. Returns what was added, as "thing (from name)". The giver is kept only when they're someone in the chat, so forgetting a person takes their gifts with them."""
+    async def _keep_gifts(self, guild_id: int, gifts: object, people: dict[str, int], at: float,
+                          limit: int = 5) -> list[str]:
+        """Add what the model found people gave Whiskers to his things, at most `limit` of them. Returns what was added, as kept ("thing (from name)"). The giver is kept only when they're someone in the chat, so forgetting a person takes their gifts with them."""
+        valid = [g for g in (gifts if isinstance(gifts, list) else [])
+                 if isinstance(g, dict) and isinstance(g.get("item"), str) and g["item"].strip()]
         kept: list[str] = []
-        for gift in (gifts if isinstance(gifts, list) else [])[:5]:
-            if not isinstance(gift, dict):
-                continue
-            item = str(gift.get("item") or "").strip()
+        for gift in valid[:limit]:
             profile = await self.db.profile(guild_id, self._who(gift.get("person"), people) or 0)
             giver_id, giver = (profile.user_id, profile.name) if profile else (0, "")
-            if item and await self.db.add_belonging(guild_id, item, giver_id, giver, at):
+            item = await self.db.add_belonging(guild_id, gift["item"], giver_id, giver, at)
+            if item:
                 kept.append(f"{item} (from {giver})" if giver else item)
                 log.info("Whiskers keeps %s in guild %s.", kept[-1], guild_id)
         return kept
 
     async def find_old_gifts(self, guild_id: int) -> list[str]:
-        """Read his memories once for the gifts people gave him before he kept a list of his things, so the cat tree he got last week isn't lost. Only memories that mention giving are shown to the model; with none, no model call is made. Returns what was added."""
-        memories = [m for m in await self.db.recent_memories(guild_id, OLD_GIFTS_READ) if GIFT_WORDS.search(m.content)]
+        """Read his memories once for the gifts people gave him before he kept a list of his things, so the cat tree he got last week isn't lost. Of his OLD_GIFTS_READ newest memories, the OLD_GIFTS_SHOWN newest that mention giving are shown to the model; with none, no model call is made. An error or an answer that can't be read is tried again later, as memories are, and after three the server counts as checked so the chores move on. Returns what was added."""
+        memories = [m for m in await self.db.recent_memories(guild_id, OLD_GIFTS_READ)
+                    if GIFT_WORDS.search(m.content)][-OLD_GIFTS_SHOWN:]
         kept: list[str] = []
         if memories:
             people = {p.name.lower(): p.user_id for p in await self.db.people(guild_id, 50)}
             slot = self.llm.slot_for(CHORES)
             self.llm.forget_prefix(slot)
             owned = [b.item for b in await self.db.belongings(guild_id, BELONGINGS_KEPT)]
-            result = await self.llm.chat(old_gifts_messages(self.name, [m.content for m in memories], owned),
-                                         max_tokens=300, temperature=0.2, json_schema=OLD_GIFTS_SCHEMA, slot=slot)
-            data = parse_json(result.text) or {}
+            key = ("gifts", guild_id)
+            try:
+                result = await self.llm.chat(old_gifts_messages(self.name, [m.content for m in memories], owned),
+                                             max_tokens=600, temperature=0.2, json_schema=OLD_GIFTS_SCHEMA, slot=slot)
+                data = parse_json(result.text)
+                if not isinstance(data, dict):
+                    raise LLMError(f"the gifts answer couldn't be read: {result.text[:200]!r}")
+            except LLMError as error:
+                if transient_cause(error) is not None:
+                    raise  # the AI server couldn't be reached: that doesn't count as a failed try
+                failures = self._chore_failures[key] = self._chore_failures.get(key, 0) + 1
+                if failures < 3:
+                    raise
+                log.warning("Giving up on looking for old gifts in guild %s: %s", guild_id, error)
+                await self.db.mark_gifts_checked(guild_id)
+                return []
             # Dated by the oldest of these memories, so anything given since comes before them in his notes.
-            kept = await self._keep_gifts(guild_id, data.get("gifts"), people, memories[0].created_at)
+            kept = await self._keep_gifts(guild_id, data.get("gifts"), people, memories[0].created_at,
+                                          limit=BELONGINGS_KEPT)
             self._chat("Whiskers looks through %d old memories for gifts: %s", len(memories),
                        one_line("; ".join(kept), 400) if kept else "(nothing new)")
         await self.db.mark_gifts_checked(guild_id)

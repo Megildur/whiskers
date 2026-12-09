@@ -11,7 +11,7 @@ from discord.ext import commands
 
 from ..brain import likes_and_dislikes, relationship_label
 from ..config import Config
-from ..db import BELONGINGS_KEPT, Journal
+from ..db import Journal
 from ..ui import ask_to_confirm, embed
 
 if TYPE_CHECKING:
@@ -69,8 +69,7 @@ class Cat(commands.GroupCog, group_name="cat", group_description="Check in on Wh
                 f"😻 Loved: {', '.join(liked[:6])}" if liked else "",
                 f"😾 Didn't like: {', '.join(disliked[:6])}" if disliked else "",
             ]))[:1024], inline=False)
-        given = [b.item for b in await self.bot.db.belongings(interaction.guild_id, BELONGINGS_KEPT)
-                 if b.giver_id == interaction.user.id]
+        given = await self.bot.db.gifts_from(interaction.guild_id, interaction.user.id)
         if given:
             result.add_field(name="Things you gave it", value="\n".join(f"- {item}" for item in given)[:1024],
                              inline=False)
