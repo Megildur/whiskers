@@ -215,3 +215,13 @@ def test_a_reply_that_doesnt_fit_where_whiskers_was_is_spotted():
     assert out_of_place("on Milo's belly", "Brandon: come here buddy", "*hops down and trots over to Brandon*") is None
     assert out_of_place("in Kenobi's arms", "Kenobi: *sets you down on the floor*", "*trots off*") is None  # moved
     assert out_of_place("in Kenobi's arms", "Kenobi: *keeps holding*", "*pads over to the door*") == "walks while being held"
+
+
+def test_the_same_sound_three_times_running_is_a_habit():
+    from whiskers.text import same_sound
+
+    assert same_sound(["*pounces* MRRP!", "*sniffs* Mrrrp?", "*rolls over* mrrp"]) == "MRRP"
+    assert same_sound(["*pounces* MRRP!", "*sniffs* MEOW", "*rolls over* MRRP"]) == ""
+    assert same_sound(["*purrs*", "*purrs*", "*purrs*"]) == ""  # sounds inside actions aren't said out loud
+    assert same_sound(["MRRP", "MRRP"]) == ""
+    assert same_sound(["*hops* MRRP! HSSS", "*hides* HSS", "*glares* hsss MRRP"]) == "HSSS"

@@ -33,7 +33,7 @@ from .prompts import (
 from .scheduler import Scheduler
 from .text import (
     PASSIVE_START, REACH, TOY, ago, as_stage_directions, cat_only, clean_reply, keywords, narration_as_action,
-    no_wagging, position_of, read_reply, repeated_actions, says_sound, written_reply,
+    no_wagging, position_of, read_reply, repeated_actions, same_sound, says_sound, written_reply,
 )
 
 log = logging.getLogger("whiskers.brain")
@@ -798,7 +798,7 @@ class Brain:
                       repeating: list[str] | None = None, news: list[str] | None = None,
                       now: float | None = None, quiet: bool = False, mischief: str = "", doing: str = "",
                       opening: str = "", left: str = "", wants: str = "", game: str = "",
-                      fixation: str = "", belongings: list[Belonging] | None = None) -> list[str]:
+                      fixation: str = "", belongings: list[Belonging] | None = None, sound: str = "") -> list[str]:
         """What Whiskers knows going into its next reply: who's around, what it remembers, where things stand.
         None of it depends on the next message, so it can be read ahead of time. The fixation goes last, because it comes and goes between replies and everything after a note that changes has to be read again."""
         now = time.time() if now is None else now
@@ -832,6 +832,9 @@ class Brain:
             notes.append(f"Your last messages began with {opening}. Start this one with something you actively do.")
         if repeating:
             notes.append(f"You've been repeating yourself ({', '.join(repeating)}). Do something different this time.")
+        if sound:
+            notes.append(f"You've said {sound} in each of your last few messages. Make a different sound this time (a "
+                         "chirp, a trill, a meow, a purr, a yowl or a hiss, whatever fits) or none at all.")
         if quiet:
             notes.append("You haven't made a sound out loud in a while. A mrrp, meow, chirp or hiss would fit if the "
                          "moment calls for one.")
@@ -1171,6 +1174,7 @@ class Brain:
         # Two passive openings in a row ("tilts his head...", "looks at...") are the model running out of ideas.
         starts = [PASSIVE_START.match(m) for m in own[-2:]]
         opening = " and ".join(f'"{m.group(1).lower()}"' for m in starts) if len(own) >= 2 and all(starts) else ""
+        sound = same_sound(own)
         belongings = await self.db.belongings(guild_id, BELONGINGS_IN_NOTES) if guild_id else []
         news = [n for p in profiles if (n := self._news.pop((guild_id, p.user_id), None))]
         # Now and then Whiskers starts something himself instead of only answering (/whiskers mischief).
@@ -1184,7 +1188,7 @@ class Brain:
         playing = arc_note(game[0]) if level and game and game[1] <= ARC_BEATS else ""
         notes = self.context_notes(owner_id, profiles, memories, scene, repeating, news, quiet=quiet,
                                    mischief=mischief, doing=doing, opening=opening, left=left, wants=wants,
-                                   game=playing, fixation=fixation, belongings=belongings)
+                                   game=playing, fixation=fixation, belongings=belongings, sound=sound)
         return notes, {p.user_id for p in profiles}, {m.id for m in memories}
 
     def _still_fits(self, prepared: Prepared, rows: list[StoredMessage], system: str, now: float) -> bool:

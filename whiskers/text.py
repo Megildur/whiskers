@@ -245,6 +245,28 @@ def says_sound(reply: str) -> bool:
                if not part.strip().startswith(("*", "_")) for token in part.split())
 
 
+def spoken_sounds(reply: str) -> list[str]:
+    """The cat sounds Whiskers says out loud in a reply, as written: "*pounces* MRRP!" gives ["MRRP"]."""
+    return [re.sub(r"[^A-Za-z-]", "", token) for part in ACTION_OR_PLAIN.split(reply)
+            if not part.strip().startswith(("*", "_")) for token in part.split() if is_cat_sound(token)]
+
+
+def same_sound(messages: list[str], times: int = 3) -> str:
+    """The sound Whiskers has said out loud in each of his last `times` messages, or "". Spellings of one sound count together (MRRP, Mrrrp), and it's given as he last wrote it, in capitals. Within one moment the same sound is fine; three replies in a row is the model falling into a habit (MRRP was 30 of 39 sounds over a week of real chat)."""
+    if len(messages) < times:
+        return ""
+    def key(sound: str) -> str:
+        return re.sub(r"(.)\1+", r"\1", sound.lower())
+    shared: set[str] | None = None
+    for message in messages[-times:]:
+        keys = {key(s) for s in spoken_sounds(message)}
+        shared = keys if shared is None else shared & keys
+        if not shared:
+            return ""
+    last = [s for s in spoken_sounds(messages[-1]) if key(s) in shared]
+    return last[-1].upper() if last else ""
+
+
 # A reply that opens by just reacting (tilting his head, looking, pausing) instead of doing something.
 PASSIVE_START = re.compile(r"^[^a-z]*(tilts|tips|cocks|looks|stares|blinks|watches|freezes|stops|pauses|peers|"
                            r"glances)\b", re.I)

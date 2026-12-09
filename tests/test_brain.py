@@ -451,6 +451,28 @@ def test_a_cat_that_has_been_silent_is_reminded_it_has_a_voice(cfg, tmp_path):
     asyncio.run(go())
 
 
+def test_a_cat_that_says_the_same_sound_every_time_is_told_to_vary_it(cfg, tmp_path):
+    import asyncio
+    import dataclasses
+    import json
+
+    async def go():
+        longer = dataclasses.replace(cfg, history_messages=20)
+        brain = brain_with(longer, tmp_path, json.dumps({"scene": "Brandon is around", "reply": "*pounces on a sock* MRRP!"}))
+        await brain.db.connect()
+        for i in range(4):
+            msg = incoming(f"*does thing {i}*", author=8, message_id=700 + i * 10, mentions_me=True, owner_id=8)
+            await brain.observe(msg, GuildSettings(), 0)
+            sent = await brain.compose(msg, "direct")
+            await brain.record_own_message(msg, 701 + i * 10, sent, 2000.0 + i)
+            if i == 2:  # two MRRPs so far: no habit yet
+                assert "You've said MRRP" not in brain.llm.calls[-1][0][-1]["content"]
+        assert "You've said MRRP in each of your last few messages" in brain.llm.calls[-1][0][-1]["content"]
+        await brain.db.close()
+
+    asyncio.run(go())
+
+
 def test_the_scene_carries_over_and_repetition_is_pointed_out(cfg, tmp_path):
     import asyncio
     import json
