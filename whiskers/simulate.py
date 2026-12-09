@@ -17,8 +17,8 @@ A step is (who, line) or (who, line, how).
 - how: "direct" (the default: they ping Whiskers or say its name), "reply" (they reply to Whiskers' last
   message), "chat" (people talking among themselves: Whiskers reads it but doesn't answer), "chime"
   (not meant for Whiskers, but it answers anyway, as in its home channels), or "room" and "aside": a
-  message in a busy home channel, where Whiskers decides for himself as he does in real chat, answering
-  the roleplay and leaving people's chat with each other alone ("aside" is a reply to another person).
+  message in a busy home channel, where Whiskers decides for himself as he does in real chat: he answers
+  what's said to the room and leaves alone an "aside", a Discord reply to another person.
 
 Times are how long until the reply would be posted, with the start of each reply read ahead of time as
 it is in real chat while people type (Brain.prepare_next). Emoji reactions show up as "(reacts with ...)".
@@ -758,7 +758,7 @@ async def run_scenes(bot: WhiskersBot, guild_id: int, owner_id: int, owner_name:
                     if how == "chat" or (room and decision.reply != "home"):
                         lines += [said] + ([reacted] if reacted else [])
                         if room:
-                            lines.append("    (no reply: people talking to each other)")
+                            lines.append("    (no reply: said to someone else)")
                             total -= 1
                         continue
                     kind = "home" if how in ("chime", "room", "aside") else "direct"

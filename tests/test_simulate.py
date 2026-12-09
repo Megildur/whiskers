@@ -37,12 +37,12 @@ def test_simulation_plays_every_scene_without_touching_real_memories(cfg, tmp_pa
         bot = SimpleNamespace(cfg=cfg, db=db, llm=FakeLLM(), scheduler=Scheduler(), user=SimpleNamespace(id=999),
                               engine=SimpleNamespace(description="fake"))
         transcript = await run_scenes(bot, 1, 7, "Brandon", list(SCENES))
-        left_alone = transcript.count("    (no reply: people talking to each other)")
+        left_alone = transcript.count("    (no reply: said to someone else)")
         assert bot.llm.calls == count_replies(list(SCENES)) - left_alone
         # In a busy home channel Whiskers answers each person's roleplay and leaves their chat with each other
-        assert left_alone == 7
+        assert left_alone == 3  # the three Discord replies to someone else
         reaction = r"(    \(reacts with [^)]+\)\n)?"  # an emoji may come first, depending on the scene's dice
-        assert re.search(r"Brandon: lol milo is spoiling him\n" + reaction + r"    \(no reply: people talking", transcript)
+        assert not re.search(r"Brandon: lol milo is spoiling him\n" + reaction + r"    \(no reply", transcript)  # said to the room: answered
         assert re.search(r"Milo \(replying to someone else\): someone has to\n" + reaction + r"    \(no reply", transcript)
         assert "Milo: Milo puts Whiskers down and walks away\n    (scene: scene" in transcript
         assert bot.llm.memories >= 7  # every long scene is turned into memories as it goes
