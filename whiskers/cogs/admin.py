@@ -393,7 +393,7 @@ class Admin(commands.GroupCog, group_name="whiskers", group_description="Set up 
         counts = await bot.db.counts(interaction.guild_id)
         journal = await bot.db.journal(interaction.guild_id)
         result.add_field(name="Memory", value=(
-            f"{counts['memories']} memories · {counts['profiles']} people · {counts['messages']} recent messages\n"
+            f"{counts['memories']} memories · {counts['profiles']} people · {counts['belongings']} things it owns · {counts['messages']} recent messages\n"
             f"Journal version {journal.version} (`/cat journal` to read it)\n"
             f"Speech: {SPEECH_NAMES[journal.can_speak]}"
         ), inline=False)
@@ -518,9 +518,9 @@ class Admin(commands.GroupCog, group_name="whiskers", group_description="Set up 
                                                 "log, if it's on, still holds their recent messages and the notes about "
                                                 "them that went into replies, until it rolls over.", ephemeral=True)
 
-    @memory.command(name="wipe", description="Make Whiskers forget all chats, memories and people in this server")
+    @memory.command(name="wipe", description="Make Whiskers forget all chats, memories, people and gifts in this server")
     async def memory_wipe(self, interaction: discord.Interaction) -> None:
-        if not await ask_to_confirm(interaction, "Wipe all of Whiskers' memories for this server? Its journal "
+        if not await ask_to_confirm(interaction, "Wipe all of Whiskers' memories for this server, and the things people gave it? Its journal "
                                                  "and settings stay, and so does its debugging chat log, if it keeps one "
                                                  "(it clears itself as it fills up). This can't be undone.", "Wipe"):
             return

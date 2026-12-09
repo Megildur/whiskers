@@ -17,7 +17,7 @@ from typing import AsyncContextManager, Awaitable, Callable
 
 from .config import Config
 from .db import (
-    FEELING_WEIGHT, ChannelRule, Database, Feeling, GuildSettings, Journal, Memory, Profile, StoredMessage, mistreated,
+    BELONGINGS_KEPT, FEELING_WEIGHT, Belonging, ChannelRule, Database, Feeling, GuildSettings, Journal, Memory, Profile, StoredMessage, mistreated,
     retold, same_thing,
 )
 from .llm import CHORES, ChatResult, LLMClient, LLMError, parse_json
@@ -25,7 +25,8 @@ from .chatlog import chat_log, one_line
 from .moods import ARC_BEATS, ARC_LIFETIME, ARCS, Arc, arc_note, fixation_note, rhythm_day, wants_note
 from .resilience import transient_cause
 from .prompts import (
-    PRONOUNS, SCENE_LIMIT, SUMMARY_SCHEMA, journal_from_lines, load_personality, parse_journal, prefill_messages,
+    OLD_GIFTS_SCHEMA, PRONOUNS, SCENE_LIMIT, SUMMARY_SCHEMA, journal_from_lines, load_personality, old_gifts_messages,
+    parse_journal, prefill_messages,
     reflection_messages, reflection_schema, reply_messages, reply_schema, reply_system_prompt, summary_messages,
     transcript, without_dog_habits,
 )
@@ -94,6 +95,8 @@ WHERE_HE_WAS_KEPT = 24 * 3600
 EARLIER_NOTES = 10  # scene notes from before the chat the model sees, so what happened earlier isn't forgotten
 MEMORIES_IN_NOTES = 3  # memories in a reply's notes: the author's newest and the ones that match what's being said
 FACTS_IN_NOTES = 5  # lasting facts about each person in the notes
+BELONGINGS_IN_NOTES = 5  # his newest things (gifts he keeps) in every reply's notes, so a cat tree isn't forgotten when nobody says "tree"
+OLD_GIFTS_READ = 30  # memories, newest first, read once for gifts given before he kept a list of his things
 REMEMBERED_FOR_SUMMARY = 5  # his newest memories, shown to the memory writer so it doesn't write the same moment twice
 SPEECH_MIN_REFLECTIONS = 5  # journal updates before Whiskers may learn to communicate
 
@@ -167,6 +170,9 @@ ROOM_WINDOW = 5 * 60  # someone who wrote in a channel within this is still arou
 JUST_SPOKE = 2 * 60  # a message this soon after Whiskers' own, with nobody in between, is about what he just did
 # Roleplay that sets a scene even without naming Whiskers: an action in *asterisks* or _underscores_, or
 # someone narrating what they do ("I put him in the tub").
+# A memory that may be about a gift, so the one-time read of old memories (find_old_gifts) only shows the model those.
+GIFT_WORDS = re.compile(r"\b(gave|give[sn]?|gift\w*|bought|brought|received|got (him|her|it) (a|an|some)|"
+                        r"present(ed|s)?)\b", re.I)
 ROLEPLAY = re.compile(r"\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w)|^\s*(i|we)\s+\w+.*\b(him|his|her|the cat|kitty)\b", re.I)
 
 
@@ -782,11 +788,17 @@ class Brain:
     def memory_note(memory: Memory, now: float) -> str:
         return f"You remember ({ago(now - memory.created_at)}): {memory.content}"
 
+    @staticmethod
+    def belongings_note(things: list[Belonging]) -> str:
+        """His things in one line, newest first: they're his whether or not anyone brings them up, and a cat uses his own tree and bed."""
+        items = "; ".join(f"{b.item} (from {b.giver_name})" if b.giver_name else b.item for b in things)
+        return f"Your own things, gifts you keep: {items}. They're yours to use when it fits."
+
     def context_notes(self, owner_id: int, profiles: list[Profile], memories: list[Memory], scene: str | None = None,
                       repeating: list[str] | None = None, news: list[str] | None = None,
                       now: float | None = None, quiet: bool = False, mischief: str = "", doing: str = "",
                       opening: str = "", left: str = "", wants: str = "", game: str = "",
-                      fixation: str = "") -> list[str]:
+                      fixation: str = "", belongings: list[Belonging] | None = None) -> list[str]:
         """What Whiskers knows going into its next reply: who's around, what it remembers, where things stand.
         None of it depends on the next message, so it can be read ahead of time. The fixation goes last, because it comes and goes between replies and everything after a note that changes has to be read again."""
         now = time.time() if now is None else now
@@ -795,6 +807,8 @@ class Brain:
         if wants:
             notes.append(wants)
         notes += [self.person_note(profile, owner_id, now) for profile in profiles]
+        if belongings:
+            notes.append(self.belongings_note(belongings))
         notes += [self.memory_note(memory, now) for memory in memories]
         notes += news or []
         if scene:
@@ -1157,6 +1171,7 @@ class Brain:
         # Two passive openings in a row ("tilts his head...", "looks at...") are the model running out of ideas.
         starts = [PASSIVE_START.match(m) for m in own[-2:]]
         opening = " and ".join(f'"{m.group(1).lower()}"' for m in starts) if len(own) >= 2 and all(starts) else ""
+        belongings = await self.db.belongings(guild_id, BELONGINGS_IN_NOTES) if guild_id else []
         news = [n for p in profiles if (n := self._news.pop((guild_id, p.user_id), None))]
         # Now and then Whiskers starts something himself instead of only answering (/whiskers mischief).
         level = MISCHIEF.get((await self.db.guild_settings(guild_id)).mischief) if guild_id else None
@@ -1169,7 +1184,7 @@ class Brain:
         playing = arc_note(game[0]) if level and game and game[1] <= ARC_BEATS else ""
         notes = self.context_notes(owner_id, profiles, memories, scene, repeating, news, quiet=quiet,
                                    mischief=mischief, doing=doing, opening=opening, left=left, wants=wants,
-                                   game=playing, fixation=fixation)
+                                   game=playing, fixation=fixation, belongings=belongings)
         return notes, {p.user_id for p in profiles}, {m.id for m in memories}
 
     def _still_fits(self, prepared: Prepared, rows: list[StoredMessage], system: str, now: float) -> bool:
@@ -1278,7 +1293,7 @@ class Brain:
     # ---- background chores: memories and growing up ----
 
     async def next_chore(self, journal: bool = True, warm_up: bool = True) -> Callable[[], Awaitable[object]] | None:
-        """The next background chore, or None. `journal` and `warm_up` False leave out updating the journal and warming up a slot (bot.py decides when each may run)."""
+        """The next background chore, or None: warming up a slot, the journal, memories, and once per server a look through old memories for gifts. `journal` and `warm_up` False leave out updating the journal and warming up a slot (bot.py decides when each may run)."""
         cold = await self._cold_slot() if warm_up else None
         if cold:
             return lambda: self._warm_up(*cold)
@@ -1289,6 +1304,9 @@ class Brain:
         rows = await self.db.summary_batch()
         if rows:
             return lambda: self.summarize(rows)
+        unchecked = await self.db.gifts_unchecked()
+        if unchecked:
+            return lambda: self.find_old_gifts(unchecked[0])
         return None
 
     async def _cold_slot(self) -> tuple[int, str] | None:
@@ -1324,10 +1342,11 @@ class Brain:
         guild_id, channel_id = rows[0].guild_id, rows[0].channel_id
         slot = self.llm.slot_for(CHORES)
         known = [m.content for m in await self.db.recent_memories(guild_id, REMEMBERED_FOR_SUMMARY)]
+        owned = [b.item for b in await self.db.belongings(guild_id, BELONGINGS_KEPT)]
         try:
             self.llm.forget_prefix(slot)
             result = await self.llm.chat(
-                summary_messages(self.name, transcript(rows, self.name), self.pronouns, known), max_tokens=350,
+                summary_messages(self.name, transcript(rows, self.name), self.pronouns, known, owned), max_tokens=400,
                 temperature=0.3, json_schema=SUMMARY_SCHEMA, slot=slot,
             )
         except LLMError as error:
@@ -1353,23 +1372,64 @@ class Brain:
         facts = data.get("facts") if isinstance(data.get("facts"), list) else []
         said = "; ".join(f"{i.get('person')}: {i.get('fact')}" for i in facts[:10]
                          if isinstance(i, dict) and i.get("person") and i.get("fact"))
-        self._chat("#%s Whiskers writes a memory of the last %d messages: %s%s", channel_id, len(rows),
+        kept = await self._keep_gifts(guild_id, data.get("gifts"), people, rows[-1].created_at)
+        self._chat("#%s Whiskers writes a memory of the last %d messages: %s%s%s", channel_id, len(rows),
                    one_line(summary) if len(summary) >= 12 else "(nothing worth remembering)",
-                   " | facts: " + one_line(said, 400) if said else "")
+                   " | facts: " + one_line(said, 400) if said else "",
+                   " | keeps: " + one_line("; ".join(kept), 300) if kept else "")
         for item in facts[:10]:
             if not isinstance(item, dict):
                 continue
-            person = str(item.get("person") or "").strip().lstrip("@").lower()
+            user_id = self._who(item.get("person"), people)
             fact = str(item.get("fact") or "").strip()
-            user_id = people.get(person) or next(
-                (uid for name, uid in people.items() if person and (name.startswith(person) or person.startswith(name))),
-                None,
-            )
             if user_id and fact:
                 await self.db.add_facts(guild_id, user_id, [fact])
         await self.db.mark_summarized([r.id for r in rows])
         log.info("Wrote a memory for channel %s: %s", channel_id, summary or "(nothing worth remembering)")
         return summary if len(summary) >= 12 else None
+
+    @staticmethod
+    def _who(person: object, people: dict[str, int]) -> int | None:
+        """The user id of a person the model named ("Kenobi" for "General Kenobi"), from `people` (lowercase name to id), or None."""
+        person = str(person or "").strip().lstrip("@").lower()
+        if not person:
+            return None
+        return people.get(person) or next(
+            (uid for name, uid in people.items() if name.startswith(person) or person.startswith(name)), None,
+        )
+
+    async def _keep_gifts(self, guild_id: int, gifts: object, people: dict[str, int], at: float) -> list[str]:
+        """Add what the model found people gave Whiskers to his things. Returns what was added, as "thing (from name)". The giver is kept only when they're someone in the chat, so forgetting a person takes their gifts with them."""
+        kept: list[str] = []
+        for gift in (gifts if isinstance(gifts, list) else [])[:5]:
+            if not isinstance(gift, dict):
+                continue
+            item = str(gift.get("item") or "").strip()
+            profile = await self.db.profile(guild_id, self._who(gift.get("person"), people) or 0)
+            giver_id, giver = (profile.user_id, profile.name) if profile else (0, "")
+            if item and await self.db.add_belonging(guild_id, item, giver_id, giver, at):
+                kept.append(f"{item} (from {giver})" if giver else item)
+                log.info("Whiskers keeps %s in guild %s.", kept[-1], guild_id)
+        return kept
+
+    async def find_old_gifts(self, guild_id: int) -> list[str]:
+        """Read his memories once for the gifts people gave him before he kept a list of his things, so the cat tree he got last week isn't lost. Only memories that mention giving are shown to the model; with none, no model call is made. Returns what was added."""
+        memories = [m for m in await self.db.recent_memories(guild_id, OLD_GIFTS_READ) if GIFT_WORDS.search(m.content)]
+        kept: list[str] = []
+        if memories:
+            people = {p.name.lower(): p.user_id for p in await self.db.people(guild_id, 50)}
+            slot = self.llm.slot_for(CHORES)
+            self.llm.forget_prefix(slot)
+            owned = [b.item for b in await self.db.belongings(guild_id, BELONGINGS_KEPT)]
+            result = await self.llm.chat(old_gifts_messages(self.name, [m.content for m in memories], owned),
+                                         max_tokens=300, temperature=0.2, json_schema=OLD_GIFTS_SCHEMA, slot=slot)
+            data = parse_json(result.text) or {}
+            # Dated by the oldest of these memories, so anything given since comes before them in his notes.
+            kept = await self._keep_gifts(guild_id, data.get("gifts"), people, memories[0].created_at)
+            self._chat("Whiskers looks through %d old memories for gifts: %s", len(memories),
+                       one_line("; ".join(kept), 400) if kept else "(nothing new)")
+        await self.db.mark_gifts_checked(guild_id)
+        return kept
 
     async def reflect(self, guild_id: int, reason: str = "evolved") -> str | None:
         """Let the server's influence rewrite Whiskers' journal. Returns the new journal, or None.

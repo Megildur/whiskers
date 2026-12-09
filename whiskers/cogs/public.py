@@ -11,7 +11,7 @@ from discord.ext import commands
 
 from ..brain import likes_and_dislikes, relationship_label
 from ..config import Config
-from ..db import Journal
+from ..db import BELONGINGS_KEPT, Journal
 from ..ui import ask_to_confirm, embed
 
 if TYPE_CHECKING:
@@ -69,6 +69,11 @@ class Cat(commands.GroupCog, group_name="cat", group_description="Check in on Wh
                 f"😻 Loved: {', '.join(liked[:6])}" if liked else "",
                 f"😾 Didn't like: {', '.join(disliked[:6])}" if disliked else "",
             ]))[:1024], inline=False)
+        given = [b.item for b in await self.bot.db.belongings(interaction.guild_id, BELONGINGS_KEPT)
+                 if b.giver_id == interaction.user.id]
+        if given:
+            result.add_field(name="Things you gave it", value="\n".join(f"- {item}" for item in given)[:1024],
+                             inline=False)
         if memories:
             result.add_field(name="Moments it remembers", value="\n".join(f"- {m.content}" for m in memories)[:1024],
                              inline=False)
@@ -78,8 +83,8 @@ class Cat(commands.GroupCog, group_name="cat", group_description="Check in on Wh
     @app_commands.command(name="forget-me", description="Make Whiskers forget everything about you")
     async def forget_me(self, interaction: discord.Interaction) -> None:
         name = self.bot.cfg.bot_name
-        if not await ask_to_confirm(interaction, f"Make {name} forget you, your messages and memories that "
-                                                 "involve you? The server's debugging chat log, if it keeps one, isn't "
+        if not await ask_to_confirm(interaction, f"Make {name} forget you, your messages, memories that "
+                                                 "involve you and the things you gave it? The server's debugging chat log, if it keeps one, isn't "
                                                  "changed: it still holds your recent messages and the notes about you "
                                                  "that went into replies, until it clears itself as it fills up.",
                                                  "Forget me"):

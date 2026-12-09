@@ -20,6 +20,8 @@ import aiosqlite
 log = logging.getLogger("whiskers.db")
 
 MAX_FACTS = 12
+ITEM_LENGTH = 60
+BELONGINGS_KEPT = 20  # his things kept per server; the newest few go into a reply's notes (brain.BELONGINGS_IN_NOTES)
 # How much each feeling about a thing counts towards whether Whiskers likes it overall, so one bad moment
 # doesn't undo three good ones ("laser off" after an afternoon of loving the laser).
 FEELING_WEIGHT = {"loved": 2, "liked": 1, "neutral": 0, "disliked": -1, "hated": -2}
@@ -103,6 +105,15 @@ CREATE TABLE IF NOT EXISTS profiles (
     chosen INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (guild_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS belongings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    item TEXT NOT NULL,
+    giver_id INTEGER NOT NULL DEFAULT 0,
+    giver_name TEXT NOT NULL DEFAULT '',
+    given_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS belongings_guild ON belongings (guild_id, given_at);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -208,6 +219,16 @@ class Memory:
 
 
 @dataclass
+class Belonging:
+    """Something a person gave Whiskers to keep: a toy, a bed, a cat tree."""
+    id: int
+    item: str  # "a big cat tree with little houses"
+    giver_id: int  # 0 when the memory writer named nobody in the chat
+    giver_name: str
+    given_at: float
+
+
+@dataclass
 class Feeling:
     """Something a person did that Whiskers loved, liked, disliked or hated, and how he feels about it overall."""
     about: str  # "belly rubs", "tail pulling"
@@ -265,6 +286,18 @@ def retold(new: str, old: str) -> bool:
     """Whether a new memory says what an old one already does, in other words: most of the new memory's words are already in the old one. A longer new memory that only shares the names and the verb with a short old one adds something, so it isn't retold. The model is also told what he remembers, so this only catches what it repeats anyway."""
     fresh, known = ({w for w in re.findall(r"[a-z]{4,}", text.lower())} for text in (new, old))
     return len(fresh) >= 5 and len(fresh & known) / len(fresh) >= 0.8
+
+
+ITEM_LEAD = re.compile(r"^(?:(?:a|an|the|his|her|their|new|brand[- ]new|own)\s+)+", re.I)
+
+
+def same_item(a: str, b: str) -> bool:
+    """Whether two of his things are the same one, written differently: "a big fluffy bed" and "fluffy bed", "cat tree" and "a large cat tree house". Two things with the same last word ("toy mouse", "robotic mouse") count as one, so a gift mentioned twice isn't kept twice."""
+    a, b = (ITEM_LEAD.sub("", text.lower().strip(" .")) for text in (a, b))
+    if similar(a, b):
+        return True
+    last = [re.findall(r"[a-z]+", text)[-1:] for text in (a, b)]
+    return bool(last[0]) and last[0] == last[1]
 
 
 FILLER = frozenset("being getting having with from that this into onto over under about after before their there "
@@ -560,6 +593,51 @@ class Database:
             rows = await cur.fetchall()
         return [Memory(r["id"], r["content"], r["created_at"]) for r in reversed(rows)]
 
+    # ---- his things ----
+
+    async def add_belonging(self, guild_id: int, item: str, giver_id: int, giver_name: str,
+                            given_at: float | None = None) -> bool:
+        """Keep something someone gave Whiskers. Returns False if he already has it (same_item) or it's too short to be a thing. Only the newest BELONGINGS_KEPT are kept: a cat loses the odd toy under the couch."""
+        item = " ".join(item.split()).strip(" .")
+        if len(item) > ITEM_LENGTH:  # every reply's notes carry it: a few words, cut at a word
+            item = item[:ITEM_LENGTH].rsplit(" ", 1)[0].rstrip(",;")
+        if len(item) < 3:
+            return False
+        if any(same_item(item, old.item) for old in await self.belongings(guild_id, BELONGINGS_KEPT)):
+            return False
+        await self.conn.execute(
+            "INSERT INTO belongings (guild_id, item, giver_id, giver_name, given_at) VALUES (?, ?, ?, ?, ?)",
+            (guild_id, item, giver_id, giver_name if giver_id else "", given_at or time.time()),
+        )
+        await self.conn.execute(
+            "DELETE FROM belongings WHERE guild_id = ? AND id NOT IN "
+            "(SELECT id FROM belongings WHERE guild_id = ? ORDER BY given_at DESC, id DESC LIMIT ?)",
+            (guild_id, guild_id, BELONGINGS_KEPT),
+        )
+        await self.conn.commit()
+        return True
+
+    async def belongings(self, guild_id: int, limit: int = 8) -> list[Belonging]:
+        """His things, newest first."""
+        async with self.conn.execute(
+            "SELECT * FROM belongings WHERE guild_id = ? ORDER BY given_at DESC, id DESC LIMIT ?", (guild_id, limit),
+        ) as cur:
+            return [Belonging(r["id"], r["item"], r["giver_id"], r["giver_name"], r["given_at"])
+                    for r in await cur.fetchall()]
+
+    async def gifts_unchecked(self) -> list[int]:
+        """Servers whose memories from before Whiskers kept his things haven't been read for gifts yet (Brain.find_old_gifts)."""
+        async with self.conn.execute("SELECT DISTINCT guild_id FROM memories") as cur:
+            guilds = [row[0] for row in await cur.fetchall()]
+        async with self.conn.execute("SELECT key FROM meta WHERE key LIKE 'gifts-checked:%'") as cur:
+            done = {row[0] for row in await cur.fetchall()}
+        return [g for g in guilds if f"gifts-checked:{g}" not in done]
+
+    async def mark_gifts_checked(self, guild_id: int) -> None:
+        await self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                                (f"gifts-checked:{guild_id}", str(time.time())))
+        await self.conn.commit()
+
     # ---- people ----
 
     async def touch_profile(self, guild_id: int, user_id: int, name: str, *, chatted: bool) -> None:
@@ -620,6 +698,7 @@ class Database:
     async def forget_user(self, guild_id: int, user_id: int) -> None:
         await self.conn.execute("DELETE FROM profiles WHERE guild_id = ? AND user_id = ?", (guild_id, user_id))
         await self.conn.execute("DELETE FROM messages WHERE guild_id = ? AND author_id = ?", (guild_id, user_id))
+        await self.conn.execute("DELETE FROM belongings WHERE guild_id = ? AND giver_id = ?", (guild_id, user_id))
         await self.conn.execute(
             "DELETE FROM memories WHERE guild_id = ? AND id IN (SELECT memory_id FROM memory_people WHERE user_id = ?)",
             (guild_id, user_id),
@@ -627,13 +706,13 @@ class Database:
         await self.conn.commit()
 
     async def wipe_memories(self, guild_id: int) -> None:
-        for table in ("messages", "memories", "profiles"):
+        for table in ("messages", "memories", "profiles", "belongings"):
             await self.conn.execute(f"DELETE FROM {table} WHERE guild_id = ?", (guild_id,))
         await self.conn.commit()
 
     async def counts(self, guild_id: int) -> dict[str, int]:
         result = {}
-        for table in ("messages", "memories", "profiles"):
+        for table in ("messages", "memories", "profiles", "belongings"):
             async with self.conn.execute(f"SELECT COUNT(*) FROM {table} WHERE guild_id = ?", (guild_id,)) as cur:
                 result[table] = (await cur.fetchone())[0]
         return result
