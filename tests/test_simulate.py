@@ -92,7 +92,8 @@ def test_simulation_plays_every_scene_without_touching_real_memories(cfg, tmp_pa
         assert "Brandon +15 (human)" in transcript
         assert await db.recent_messages(1000, 10) == []  # the real database is untouched
         assert not (cfg.data_dir / "simulation.db").exists()
-        saved = (cfg.data_dir / "simulation-transcript.txt").read_text()  # kept on disk in case of a restart
+        # Kept on disk in case of a restart, written as UTF-8 whatever the machine's own encoding is.
+        saved = (cfg.data_dir / "simulation-transcript.txt").read_text(encoding="utf-8")
         assert saved.strip() == transcript.strip()
         await db.close()
 
