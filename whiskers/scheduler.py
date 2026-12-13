@@ -4,6 +4,7 @@ A CPU can only run one generation at full speed, so everything takes turns. Repl
 go first: if a background chore (writing memories, updating the journal) is running when someone
 talks to Whiskers, the chore is cancelled and retried later, and a simulation waits between replies. The one exception is writing memories that a busy server has put off for an hour (bot.py), which takes a turn of its own and isn't cancelled, though it still steps aside if someone is already waiting when its turn comes.
 """
+
 from __future__ import annotations
 
 import asyncio

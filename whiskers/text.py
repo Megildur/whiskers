@@ -1,4 +1,5 @@
 """Small text helpers: tidying Discord messages for the model and the model's output for Discord."""
+
 from __future__ import annotations
 
 import json
@@ -25,7 +26,8 @@ CAT_SOUND = re.compile(
 SOUND_WORD = re.compile(r"\b(?:purr|me+o+w|mew|hiss|chirp|chirrup|trill|yowl|growl|mrr|mreow)\w*", re.I)
 ACTION_OR_PLAIN = re.compile(r"(\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w))")
 SPEECH_IN_ACTION = re.compile(
-    r"[\"“”:]|\b(says?|said|whispers?|speaks?|talks?|telepath\w*)\b|\b(thinks?|thoughts?)\s+(that|you|i|he|she|they)\b", re.I,
+    r"[\"“”:]|\b(says?|said|whispers?|speaks?|talks?|telepath\w*)\b|\b(thinks?|thoughts?)\s+(that|you|i|he|she|they)\b",
+    re.I,
 )
 # Plain text right after an action that carries the action on: "*launches up*, lands running and hides"
 NARRATION = re.compile(r"^(?:[,;]|(?:and|then|before|while|until|as)\b)", re.I)
@@ -34,13 +36,15 @@ NOT_NARRATION = re.compile(r"[\"“”?]|\b(i|i'm|me|my|you|you're|your|we|hi|he
 CLAUSE_BREAK = re.compile(r"[,;]|\s(?:as if|as though|like|and)\b", re.I)
 WAG = re.compile(r"\b([Ww])ag(s|ging|ged)?\b")
 
-STOPWORDS = frozenset("""
+STOPWORDS = frozenset(
+    """
 the and you your you're for are was were but not with this that have has had what when where who why how
 just like can could would should will its it's about from they them their there then than into out our
 very really too also some any all get got going gonna want did does doing don't i'm im lol lmao yes yeah
 okay one two now here him her his she he we me my mine yours been being because which while over more
 much most own same such only other again still ever even well back make made know think see say said
-""".split())
+""".split()
+)
 
 
 def describe_link(url: str) -> str:
@@ -123,7 +127,7 @@ def clean_reply(text: str, bot_name: str, other_names: list[str]) -> str:
         if label:
             speaker = label.group(1).strip().lower()
             if speaker == bot:
-                line = stripped[label.end():]
+                line = stripped[label.end() :]
             elif speaker in others:
                 break  # the model started writing someone else's next message
         lines.append(line)
@@ -186,7 +190,7 @@ def _before_speech(action: str) -> str:
     match = SPEECH_IN_ACTION.search(action)
     if not match:
         return action
-    head = action[:match.start()]
+    head = action[: match.start()]
     cut = max((m.start() for m in CLAUSE_BREAK.finditer(head)), default=0)
     return head[:cut].strip(" ,;")
 
@@ -201,9 +205,12 @@ def cat_only(text: str) -> str:
     text = re.sub(r"[{}]", " ", text)  # stray JSON braces
     text = re.sub(r"(?<=\w) \* (?=\w)", ", ", text)  # *yowls * crash-lands* : asterisks used as commas
     if text.count("*") % 2:  # "*MRRP! *dashes over*": a sound took the action's opening asterisk
-        text = re.sub(r"\*\s*([^*\s][^*]*?)\s+\*(?=\S)",
-                      lambda m: m.group(1) + " *" if all(is_cat_sound(t) for t in m.group(1).split()) else m.group(0),
-                      text, count=1)
+        text = re.sub(
+            r"\*\s*([^*\s][^*]*?)\s+\*(?=\S)",
+            lambda m: m.group(1) + " *" if all(is_cat_sound(t) for t in m.group(1).split()) else m.group(0),
+            text,
+            count=1,
+        )
     if text.count("*") % 2 and re.search(r"\*\s*\w[^*]*$", text):
         text += "*"  # an action that was never closed
     kept: list[str] = []
@@ -222,8 +229,14 @@ def cat_only(text: str) -> str:
             trailing.insert(0, words.pop())
         rest = " ".join(words)
         narration = rest.strip(" ,;.")
-        if (narration and kept and kept[-1].startswith("*") and NARRATION.match(rest)
-                and not NOT_NARRATION.search(rest) and not SPEECH_IN_ACTION.search(rest)):
+        if (
+            narration
+            and kept
+            and kept[-1].startswith("*")
+            and NARRATION.match(rest)
+            and not NOT_NARRATION.search(rest)
+            and not SPEECH_IN_ACTION.search(rest)
+        ):
             # The model forgot the asterisks partway through an action; keep it as part of that action.
             joiner = ", " if rest[0] in ",;" else " "
             kept[-1] = kept[-1][:-1] + joiner + _calm(narration) + "*"
@@ -241,22 +254,33 @@ def cat_only(text: str) -> str:
 
 def says_sound(reply: str) -> bool:
     """True if Whiskers says a cat sound out loud (MRRP!), not just does one inside an action (*purrs*)."""
-    return any(is_cat_sound(token) for part in ACTION_OR_PLAIN.split(reply)
-               if not part.strip().startswith(("*", "_")) for token in part.split())
+    return any(
+        is_cat_sound(token)
+        for part in ACTION_OR_PLAIN.split(reply)
+        if not part.strip().startswith(("*", "_"))
+        for token in part.split()
+    )
 
 
 def spoken_sounds(reply: str) -> list[str]:
     """The cat sounds Whiskers says out loud in a reply, as written: "*pounces* MRRP!" gives ["MRRP"], and "MRRP!MRRP" or "mrrp-mrrp" give two."""
-    return [token for part in ACTION_OR_PLAIN.split(reply) if not part.strip().startswith(("*", "_"))
-            for token in re.findall(r"[A-Za-z]+", part) if is_cat_sound(token)]
+    return [
+        token
+        for part in ACTION_OR_PLAIN.split(reply)
+        if not part.strip().startswith(("*", "_"))
+        for token in re.findall(r"[A-Za-z]+", part)
+        if is_cat_sound(token)
+    ]
 
 
 def same_sound(messages: list[str], times: int = 3) -> str:
     """The sound Whiskers has said out loud in each of his last `times` messages, or "". Spellings that differ only in repeated letters count as one sound (MRRP, Mrrrp), and it's given as he last wrote it, in capitals; different sounds stay apart (purr, prr). Within one moment the same sound is fine; three replies in a row is the model falling into a habit (MRRP was 30 of 39 sounds over a week of real chat)."""
     if len(messages) < times:
         return ""
+
     def key(sound: str) -> str:
         return re.sub(r"(.)\1+", r"\1", sound.lower())
+
     shared: set[str] | None = None
     for message in messages[-times:]:
         keys = {key(s) for s in spoken_sounds(message)}
@@ -268,50 +292,80 @@ def same_sound(messages: list[str], times: int = 3) -> str:
 
 
 # A reply that opens by just reacting (tilting his head, looking, pausing) instead of doing something.
-PASSIVE_START = re.compile(r"^[^a-z]*(tilts|tips|cocks|looks|stares|blinks|watches|freezes|stops|pauses|peers|"
-                           r"glances)\b", re.I)
+PASSIVE_START = re.compile(
+    r"^[^a-z]*(tilts|tips|cocks|looks|stares|blinks|watches|freezes|stops|pauses|peers|"
+    r"glances)\b",
+    re.I,
+)
 
 # Where Whiskers is, from his own note after a reply ("in Kenobi's arms, purring", "on the floor by the desk"),
 # so the next reply only does what he can do from there.
-HELD = re.compile(r"\b(in (\w+'s |his |her |their |both )?(arms|hands)|held|being carried|carried|cradled|hugged)\b", re.I)
+HELD = re.compile(
+    r"\b(in (\w+'s |his |her |their |both )?(arms|hands)|held|being carried|carried|cradled|hugged)\b", re.I
+)
 ON_PERSON = re.compile(r"\b(lap|belly|chest|shoulder|stomach)\b", re.I)
-UP_HIGH = re.compile(r"\b(on|onto|across) (the |a |an |his |her |their |\w+'s )?(kitchen |coffee |dining )?(table|desk|counter|"
-                     r"countertop|shelf|bookshelf|windowsill|window sill|ledge|fridge|dresser|cabinet|keyboard|laptop|"
-                     r"armrest|chair arm|arm of|back of the|cat tree|top of)\b", re.I)
-ON_FURNITURE = re.compile(r"\b(on|in) (the |a |his |her |their |\w+'s )?(couch|sofa|bed|chair|cushion|pillow|ottoman|"
-                          r"stool|beanbag)\b", re.I)
+UP_HIGH = re.compile(
+    r"\b(on|onto|across) (the |a |an |his |her |their |\w+'s )?(kitchen |coffee |dining )?(table|desk|counter|"
+    r"countertop|shelf|bookshelf|windowsill|window sill|ledge|fridge|dresser|cabinet|keyboard|laptop|"
+    r"armrest|chair arm|arm of|back of the|cat tree|top of)\b",
+    re.I,
+)
+ON_FURNITURE = re.compile(
+    r"\b(on|in) (the |a |his |her |their |\w+'s )?(couch|sofa|bed|chair|cushion|pillow|ottoman|"
+    r"stool|beanbag)\b",
+    re.I,
+)
 ON_FLOOR = re.compile(r"\b(floor|ground|rug|carpet)\b|\bunder (the |a )?(couch|bed|table|desk|chair)\b", re.I)
 TOY = re.compile(r"\b(toys?|mouse|ball|feather|wand|string|yarn|catnip|bell|sock|bottle cap|hair tie)\b", re.I)
 REACH = {
     "held": "You're being held, so you can't walk, sit, jump or reach anything, and your paws aren't free: you can "
-            "purr, go limp, knead their arm, rub your head on their chest or chin, or squirm to get down.",
+    "purr, go limp, knead their arm, rub your head on their chest or chin, or squirm to get down.",
     "person": "You're on someone: you can reach them, but to go anywhere else you hop down first.",
     "high": "You're up high: you can reach what's up there; to get down to the floor or onto a lap, jump down first.",
     "furniture": "You're on furniture: you can reach whoever is on it with you; for the floor, a table or anyone "
-                 "else, hop down or jump across first.",
+    "else, hop down or jump across first.",
     "floor": "You're on the floor: you can reach legs, feet and things on the floor, but nothing on a table, desk, "
-             "counter or anyone's lap until you jump up.",
+    "counter or anyone's lap until you jump up.",
 }
 
 
 def position_of(now: str) -> str | None:
     """Where Whiskers is, roughly, from his note: held, on a person, up high, on furniture or on the floor."""
-    for name, pattern in (("held", HELD), ("person", ON_PERSON), ("high", UP_HIGH), ("furniture", ON_FURNITURE),
-                          ("floor", ON_FLOOR)):
+    for name, pattern in (
+        ("held", HELD),
+        ("person", ON_PERSON),
+        ("high", UP_HIGH),
+        ("furniture", ON_FURNITURE),
+        ("floor", ON_FLOOR),
+    ):
         if pattern.search(now or ""):
             return name
     return None
 
 
-MOVED = re.compile(r"\b(picks?|scoops?|lifts?|carries|carry|holds?|sets?|puts?|places?|drops?|tosses|hands?)\b"
-                   r".{0,30}\b(you|him|her|whiskers|kitty|the cat)\b", re.I)
-REACHES_UP = re.compile(r"\b(on the (table|desk|counter)|keyboard|laptop|cup|mug|glass|plate|cereal|countertop)\b", re.I)
-GETS_UP = re.compile(r"\b(jump|jumps|jumped|hop|hops|hopped|leap|leaps|leapt|springs?|climbs?|scrambles?|vaults?|"
-                     r"stretches up|front paws on|paws on the edge)\b", re.I)
-GETS_DOWN = re.compile(r"\b(wriggl|squirm|twists free|(leap|jump|hop|slide|slip|pour|spring|drop|tumble)s? (down|off|"
-                       r"out|free)|put down|set down)", re.I)
-WALKS = re.compile(r"\b(pads|trots|walks|wanders|saunters|darts|runs|races|heads|sits down|stalks|creeps|prances|"
-                   r"strolls|scampers)\b", re.I)
+MOVED = re.compile(
+    r"\b(picks?|scoops?|lifts?|carries|carry|holds?|sets?|puts?|places?|drops?|tosses|hands?)\b"
+    r".{0,30}\b(you|him|her|whiskers|kitty|the cat)\b",
+    re.I,
+)
+REACHES_UP = re.compile(
+    r"\b(on the (table|desk|counter)|keyboard|laptop|cup|mug|glass|plate|cereal|countertop)\b", re.I
+)
+GETS_UP = re.compile(
+    r"\b(jump|jumps|jumped|hop|hops|hopped|leap|leaps|leapt|springs?|climbs?|scrambles?|vaults?|"
+    r"stretches up|front paws on|paws on the edge)\b",
+    re.I,
+)
+GETS_DOWN = re.compile(
+    r"\b(wriggl|squirm|twists free|(leap|jump|hop|slide|slip|pour|spring|drop|tumble)s? (down|off|"
+    r"out|free)|put down|set down)",
+    re.I,
+)
+WALKS = re.compile(
+    r"\b(pads|trots|walks|wanders|saunters|darts|runs|races|heads|sits down|stalks|creeps|prances|"
+    r"strolls|scampers)\b",
+    re.I,
+)
 
 
 def out_of_place(before: str, said: str, reply: str) -> str | None:
@@ -341,14 +395,17 @@ def no_wagging(text: str) -> str:
 
     def fix(match: re.Match) -> str:
         return WAG.sub(lambda m: ("S" if m.group(1) == "W" else "s") + "wish" + endings[m.group(2)], match.group(0))
+
     return re.sub(r"\*[^*\n]+\*", fix, text)
 
 
 def as_stage_directions(text: str, his: str = "its", himself: str = "itself") -> str:
     """Inside *actions*, "my"/"myself" become third person: *flops onto my back* -> *flops onto his back*."""
+
     def fix(match: re.Match) -> str:
         action = re.sub(r"\bmyself\b", himself, match.group(0))
         return re.sub(r"\b[Mm]y\b", his, action)
+
     return re.sub(r"\*[^*\n]+\*", fix, text)
 
 
@@ -428,7 +485,7 @@ def written_reply(text: str) -> str | None:
 
 
 def narration_as_action(text: str, name: str) -> str:
-    """"Whiskers leans into the hand and purrs." -> "*leans into the hand and purrs*": an action the model
+    """ "Whiskers leans into the hand and purrs." -> "*leans into the hand and purrs*": an action the model
     wrote without asterisks, which cat_only would otherwise drop. "" if it looks like speech."""
     line = " ".join(text.split())
     if not line or "*" in line or NOT_NARRATION.search(line) or SPEECH_IN_ACTION.search(line):
@@ -437,11 +494,13 @@ def narration_as_action(text: str, name: str) -> str:
     return f"*{line}*" if line[:1].islower() else ""
 
 
-ACTION_FILLER = STOPWORDS | frozenset("""
+ACTION_FILLER = STOPWORDS | frozenset(
+    """
 softly gently slowly quickly then their them against into onto with from over away again while before after
 around toward towards each other still just little bit eyes head tail paws paw hand hands legs leg lap ears ear
 nose face fur body chest side
-""".split())
+""".split()
+)
 
 
 def _stem(word: str) -> str:
@@ -453,8 +512,11 @@ def _stem(word: str) -> str:
 
 
 # The word that starts each action in one of Whiskers' messages: at the start, after an asterisk, a comma or a full stop, or after "then", "and" and the like ("and then"), past an adverb ("then slowly pads").
-ACTION_VERB = re.compile(r"(?:^|[,;.*]|\b(?:then|and|before|while|until|or)\b)(?:\s*\b(?:then|and)\b)*\s*(?:[a-z]+ly\s+)?"
-                         r"([a-z]{4,})", re.I)
+ACTION_VERB = re.compile(
+    r"(?:^|[,;.*]|\b(?:then|and|before|while|until|or)\b)(?:\s*\b(?:then|and)\b)*\s*(?:[a-z]+ly\s+)?"
+    r"([a-z]{4,})",
+    re.I,
+)
 
 
 def repeated_actions(messages: list[str], ignore: set[str] = frozenset(), limit: int = 4, times: int = 2) -> list[str]:

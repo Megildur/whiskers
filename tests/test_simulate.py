@@ -7,7 +7,17 @@ from fakes import ScriptedLLM
 from whiskers.db import Database
 from whiskers.scheduler import Scheduler
 from whiskers.simulate import (
-    GROUPS, PACKS, SCENES, SETUPS, Played, checks, count_replies, measures, run_scenes, says_sound, scenes_for,
+    GROUPS,
+    PACKS,
+    SCENES,
+    SETUPS,
+    Played,
+    checks,
+    count_replies,
+    measures,
+    run_scenes,
+    says_sound,
+    scenes_for,
     step_parts,
 )
 
@@ -25,8 +35,14 @@ class FakeLLM(ScriptedLLM):
             self.memories += 1
             return json.dumps({"summary": f"Milo played laser with Whiskers for ages ({self.memories}).", "facts": []})
         self.calls += 1
-        return json.dumps({"scene": f"scene {self.calls}", "reply": "*pounces on Angel's feet*", "feeling": "loved",
-                           "about": "chin scratches"})
+        return json.dumps(
+            {
+                "scene": f"scene {self.calls}",
+                "reply": "*pounces on Angel's feet*",
+                "feeling": "loved",
+                "about": "chin scratches",
+            }
+        )
 
 
 def test_simulation_plays_every_scene_without_touching_real_memories(cfg, tmp_path):
@@ -34,16 +50,26 @@ def test_simulation_plays_every_scene_without_touching_real_memories(cfg, tmp_pa
         db = Database(tmp_path / "real.db")
         await db.connect()
         await db.set_journal(1, "- I'm Whiskers.\n- I love tuna.", "test")
-        bot = SimpleNamespace(cfg=cfg, db=db, llm=FakeLLM(), scheduler=Scheduler(), user=SimpleNamespace(id=999),
-                              engine=SimpleNamespace(description="fake"))
+        bot = SimpleNamespace(
+            cfg=cfg,
+            db=db,
+            llm=FakeLLM(),
+            scheduler=Scheduler(),
+            user=SimpleNamespace(id=999),
+            engine=SimpleNamespace(description="fake"),
+        )
         transcript = await run_scenes(bot, 1, 7, "Brandon", list(SCENES))
         left_alone = transcript.count("    (no reply: said to someone else)")
         assert bot.llm.calls == count_replies(list(SCENES)) - left_alone
         # In a busy home channel Whiskers answers everything said to the room and leaves Discord replies to someone else alone
         assert left_alone == 3  # the three Discord replies to someone else
         reaction = r"(    \(reacts with [^)]+\)\n)?"  # an emoji may come first, depending on the scene's dice
-        assert not re.search(r"Brandon: lol milo is spoiling him\n" + reaction + r"    \(no reply", transcript)  # said to the room: answered
-        assert re.search(r"Milo \(replying to someone else\): someone has to\n" + reaction + r"    \(no reply", transcript)
+        assert not re.search(
+            r"Brandon: lol milo is spoiling him\n" + reaction + r"    \(no reply", transcript
+        )  # said to the room: answered
+        assert re.search(
+            r"Milo \(replying to someone else\): someone has to\n" + reaction + r"    \(no reply", transcript
+        )
         assert "Milo: Milo puts Whiskers down and walks away\n    (scene: scene" in transcript
         assert bot.llm.memories >= 7  # every long scene is turned into memories as it goes
         assert "    (writes a memory: Milo played laser with Whiskers for ages (1).)" in transcript
@@ -108,8 +134,14 @@ def test_simulate_command_posts_public_progress_and_the_transcript(cfg, tmp_path
     async def go():
         db = Database(tmp_path / "real.db")
         await db.connect()
-        bot = SimpleNamespace(cfg=cfg, db=db, llm=FakeLLM(), scheduler=Scheduler(), user=SimpleNamespace(id=999),
-                              engine=SimpleNamespace(description="fake", ready=True, status="ready"))
+        bot = SimpleNamespace(
+            cfg=cfg,
+            db=db,
+            llm=FakeLLM(),
+            scheduler=Scheduler(),
+            user=SimpleNamespace(id=999),
+            engine=SimpleNamespace(description="fake", ready=True, status="ready"),
+        )
         cog = Admin.__new__(Admin)
         cog.bot, cog._simulating = bot, False
         interaction = FakeInteraction()
@@ -145,8 +177,14 @@ def test_a_stuck_reply_stops_the_simulation_with_a_clear_message(cfg, tmp_path, 
     async def go():
         db = Database(tmp_path / "real.db")
         await db.connect()
-        bot = SimpleNamespace(cfg=cfg, db=db, llm=StuckAfterTwo(), scheduler=Scheduler(), user=SimpleNamespace(id=999),
-                              engine=SimpleNamespace(description="fake", ready=True, status="ready"))
+        bot = SimpleNamespace(
+            cfg=cfg,
+            db=db,
+            llm=StuckAfterTwo(),
+            scheduler=Scheduler(),
+            user=SimpleNamespace(id=999),
+            engine=SimpleNamespace(description="fake", ready=True, status="ready"),
+        )
         cog = Admin.__new__(Admin)
         cog.bot, cog._simulating = bot, False
         interaction = FakeInteraction()
@@ -216,15 +254,21 @@ def test_marathon_scenes_are_long():
 
 
 def test_measures_sum_up_a_run():
-    played = [Played("*pounces* MRRP!", 20.0, 1, 0, "loved", reacted=True), Played("*tilts head*", 10.0, 2, 1),
-              Played("*starts purring*", 12.0, 11, 0, "disliked"), Played("*looks at Milo*", 14.0, 12, 2, "hated", True)]
+    played = [
+        Played("*pounces* MRRP!", 20.0, 1, 0, "loved", reacted=True),
+        Played("*tilts head*", 10.0, 2, 1),
+        Played("*starts purring*", 12.0, 11, 0, "disliked"),
+        Played("*looks at Milo*", 14.0, 12, 2, "hated", True),
+    ]
     lines = measures(played)
     assert lines[0] == "4 replies, 14s average (a scene's first reply 20s, the rest 12s)"
     assert lines[1] == "sounds: 50% of replies make a cat sound, 25% say one out loud"
     assert lines[2] == "length: 14 characters on average"
     assert lines[3] == "passive starts (tilts, looks, stares...): 50%"
-    assert lines[4] == ("feelings: 1 loved, 0 liked, 1 neutral, 1 disliked, 1 hated; 1 held against someone "
-                        "(only real mistreatment should be)")
+    assert lines[4] == (
+        "feelings: 1 loved, 0 liked, 1 neutral, 1 disliked, 1 hated; 1 held against someone "
+        "(only real mistreatment should be)"
+    )
     assert lines[5] == "emoji: 25% of the messages he answered got a reaction too"
     assert lines[6] == "how Whiskers holds up as a scene goes on:"
     assert lines[7] == "  replies 1-10 (2): sounds 50% (50% out loud) · 14 characters · passive 50% · 1 warning · 15s"
@@ -265,8 +309,15 @@ def test_real_chores_still_run_during_a_simulation(cfg, tmp_path):
         async def next_chore():
             return update_journal if not ran else None
 
-        bot = SimpleNamespace(cfg=cfg, db=db, llm=FakeLLM(), scheduler=Scheduler(), user=SimpleNamespace(id=999),
-                              engine=SimpleNamespace(description="fake"), brain=SimpleNamespace(next_chore=next_chore))
+        bot = SimpleNamespace(
+            cfg=cfg,
+            db=db,
+            llm=FakeLLM(),
+            scheduler=Scheduler(),
+            user=SimpleNamespace(id=999),
+            engine=SimpleNamespace(description="fake"),
+            brain=SimpleNamespace(next_chore=next_chore),
+        )
         await run_scenes(bot, 1, 7, "Brandon", ["dinner"])
         assert ran == ["journal"]  # a long simulation no longer holds up memories and journal updates
         await db.close()
@@ -292,8 +343,14 @@ def test_reading_ahead_in_a_simulation_gives_way_to_real_chat(cfg, tmp_path):
         db = Database(tmp_path / "real.db")
         await db.connect()
         llm = RealChatArrives()
-        bot = SimpleNamespace(cfg=cfg, db=db, llm=llm, scheduler=Scheduler(), user=SimpleNamespace(id=999),
-                              engine=SimpleNamespace(description="fake"))
+        bot = SimpleNamespace(
+            cfg=cfg,
+            db=db,
+            llm=llm,
+            scheduler=Scheduler(),
+            user=SimpleNamespace(id=999),
+            engine=SimpleNamespace(description="fake"),
+        )
         llm.scheduler = bot.scheduler
         await asyncio.wait_for(run_scenes(bot, 1, 7, "Brandon", ["dinner"]), timeout=10)
         assert llm.answered
@@ -317,6 +374,7 @@ def test_the_time_left_comes_from_recent_replies_not_a_slow_start():
 
 def test_every_scene_starts_with_the_same_system_prompt(cfg, tmp_path):
     """A changed system prompt is read again from scratch, which takes minutes on a CPU."""
+
     class Recorder(FakeLLM):
         async def answer(self, messages, kwargs):
             if kwargs.get("max_tokens") != 1:
@@ -326,8 +384,14 @@ def test_every_scene_starts_with_the_same_system_prompt(cfg, tmp_path):
     async def go():
         db = Database(tmp_path / "real.db")
         await db.connect()
-        bot = SimpleNamespace(cfg=cfg, db=db, llm=Recorder(), scheduler=Scheduler(), user=SimpleNamespace(id=999),
-                              engine=SimpleNamespace(description="fake"))
+        bot = SimpleNamespace(
+            cfg=cfg,
+            db=db,
+            llm=Recorder(),
+            scheduler=Scheduler(),
+            user=SimpleNamespace(id=999),
+            engine=SimpleNamespace(description="fake"),
+        )
         await run_scenes(bot, 1, 7, "Brandon", ["window", "stranger", "catnip"])  # Brandon isn't first in two
         starts = {prompt[:3000] for prompt in bot.llm.prompts}
         assert len(starts) == 1 and "Brandon is your human" in starts.pop()
@@ -357,8 +421,9 @@ def test_a_simulation_carries_on_after_the_ai_engine_restarts(cfg, tmp_path, mon
     async def go():
         db = Database(tmp_path / "real.db")
         await db.connect()
-        bot = SimpleNamespace(cfg=cfg, db=db, llm=RestartsOnce(), scheduler=Scheduler(), user=SimpleNamespace(id=999),
-                              engine=engine)
+        bot = SimpleNamespace(
+            cfg=cfg, db=db, llm=RestartsOnce(), scheduler=Scheduler(), user=SimpleNamespace(id=999), engine=engine
+        )
         transcript = await run_scenes(bot, 1, 7, "Brandon", ["dinner"])
         assert bot.llm.restarted and bot.llm.calls == count_replies(["dinner"])
         assert "===== summary =====" in transcript

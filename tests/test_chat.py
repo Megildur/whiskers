@@ -24,8 +24,14 @@ def test_mischief_is_only_started_in_home_channels(tmp_path):
 
         channels = {cid: SimpleNamespace(id=cid, category_id=None) for cid in (55, 66)}
         guild = SimpleNamespace(id=1, owner_id=8, get_channel_or_thread=channels.get)
-        bot = SimpleNamespace(db=db, engine=SimpleNamespace(ready=True), scheduler=Scheduler(), guilds=[guild],
-                              brain=SimpleNamespace(start_mischief=start_mischief), gateway_up=True)
+        bot = SimpleNamespace(
+            db=db,
+            engine=SimpleNamespace(ready=True),
+            scheduler=Scheduler(),
+            guilds=[guild],
+            brain=SimpleNamespace(start_mischief=start_mischief),
+            gateway_up=True,
+        )
         cog = Chat.__new__(Chat)
         cog.bot, cog._tasks = bot, set()
         cog._can_send = lambda channel: True
@@ -73,9 +79,12 @@ def test_the_reply_quotes_the_message_it_actually_answers():
             job.message = message(2, 3)  # they wrote again before the reply started
             await deliver("*purrs*")
 
-        bot = SimpleNamespace(db=SimpleNamespace(guild_settings=lambda guild_id: asyncio.sleep(0, SimpleNamespace(
-                                  ping_on_reply=False, reactions=True))),
-                              brain=SimpleNamespace(respond=respond, last_message_id=lambda channel_id: 5))
+        bot = SimpleNamespace(
+            db=SimpleNamespace(
+                guild_settings=lambda guild_id: asyncio.sleep(0, SimpleNamespace(ping_on_reply=False, reactions=True))
+            ),
+            brain=SimpleNamespace(respond=respond, last_message_id=lambda channel_id: 5),
+        )
         cog = Chat.__new__(Chat)
         cog.bot = bot
         await cog._answer(job, Channel())
@@ -116,9 +125,12 @@ def test_an_emoji_for_how_he_felt_goes_on_the_message_he_answered(caplog):
             await deliver("*purrs*")
             await react(job.message.message_id, "😻")
 
-        bot = SimpleNamespace(db=SimpleNamespace(guild_settings=lambda guild_id: asyncio.sleep(0, SimpleNamespace(
-                                  ping_on_reply=False, reactions=True))),
-                              brain=SimpleNamespace(respond=respond, last_message_id=lambda channel_id: 1))
+        bot = SimpleNamespace(
+            db=SimpleNamespace(
+                guild_settings=lambda guild_id: asyncio.sleep(0, SimpleNamespace(ping_on_reply=False, reactions=True))
+            ),
+            brain=SimpleNamespace(respond=respond, last_message_id=lambda channel_id: 1),
+        )
         cog = Chat.__new__(Chat)
         cog.bot, cog._cant_react = bot, set()
         channel = Channel()

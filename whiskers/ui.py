@@ -1,4 +1,5 @@
 """Bits of Discord UI shared by the command cogs."""
+
 from __future__ import annotations
 
 import discord

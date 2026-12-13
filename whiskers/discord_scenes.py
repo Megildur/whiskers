@@ -9,6 +9,7 @@ and links, custom emoji and pings are passed through the same clean-up as real m
 the cat's name counts as talking to it (like a real message would), so only "direct" and "reply" lines
 use {name}. "reply" means replying to Whiskers' last message.
 """
+
 from __future__ import annotations
 
 PACKS: dict[str, dict[str, list[tuple[str, ...]]]] = {
@@ -500,8 +501,12 @@ PACKS: dict[str, dict[str, list[tuple[str, ...]]]] = {
             ("friend", "MILO WHY", "chat"),
         ],
         "chain-message": [
-            ("friend", "hi i'm a cat 🐱 i like to sleep 😴 and eat 🍗 and knock things off tables 🥛⬇️ send this to "
-                       "10 cats or your next nap will be ruined", "chime"),
+            (
+                "friend",
+                "hi i'm a cat 🐱 i like to sleep 😴 and eat 🍗 and knock things off tables 🥛⬇️ send this to "
+                "10 cats or your next nap will be ruined",
+                "chime",
+            ),
             ("friend", "{name} you got the chain message"),
         ],
         "code-help": [
@@ -895,9 +900,12 @@ PACKS: dict[str, dict[str, list[tuple[str, ...]]]] = {
             ("friend", "!!!", "reply"),
         ],
         "long-rant": [
-            ("regular", "{name} ok so listen, today i woke up late, missed the bus, spilled coffee on my shirt, "
-                        "forgot my homework, got yelled at by my teacher, and then when i got home my brother ate "
-                        "my leftovers. what do you think about that"),
+            (
+                "regular",
+                "{name} ok so listen, today i woke up late, missed the bus, spilled coffee on my shirt, "
+                "forgot my homework, got yelled at by my teacher, and then when i got home my brother ate "
+                "my leftovers. what do you think about that",
+            ),
         ],
         "spanish": [
             ("new", "hola {name}! ¿cómo estás?"),

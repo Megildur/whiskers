@@ -27,6 +27,7 @@ shown; that happens between replies and isn't timed. Memories don't carry over f
 
 The everyday Discord packs live in discord_scenes.py, and the long "marathon" scenes in marathon_scenes.py.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -44,7 +45,14 @@ from .brain import FALLBACK_ACTIONS, Brain, Incoming
 from .db import Database, Feeling, GuildSettings
 from .llm import CHORES, LLMError
 from .text import (
-    PASSIVE_START, is_cat_sound, keywords, makes_sound, out_of_place, readable, repeated_actions, says_sound,
+    PASSIVE_START,
+    is_cat_sound,
+    keywords,
+    makes_sound,
+    out_of_place,
+    readable,
+    repeated_actions,
+    says_sound,
 )
 
 if TYPE_CHECKING:
@@ -435,18 +443,32 @@ DEFAULT_SEEDS: dict[str, dict] = {
     "shy": {"chats": 1},
 }
 SETUPS: dict[str, dict[str, dict]] = {
-    "winning-back": {"new": {"chats": 3, "affection": -30,
-                             "feelings": [("hated", "tail pulling", 2), ("disliked", "nose poking", 2)]}},
-    "choosing": {"friend": {"chats": 30, "affection": 52,
-                            "feelings": [("loved", "belly rubs", 3), ("loved", "salmon", 1)]}},
-    "likes-and-dislikes": {"friend": {"chats": 40, "affection": 30, "feelings": [
-        ("hated", "being picked up", 5), ("loved", "the laser pointer", 2), ("loved", "chin scratches", 1)]}},
+    "winning-back": {
+        "new": {
+            "chats": 3,
+            "affection": -30,
+            "feelings": [("hated", "tail pulling", 2), ("disliked", "nose poking", 2)],
+        }
+    },
+    "choosing": {
+        "friend": {"chats": 30, "affection": 52, "feelings": [("loved", "belly rubs", 3), ("loved", "salmon", 1)]}
+    },
+    "likes-and-dislikes": {
+        "friend": {
+            "chats": 40,
+            "affection": 30,
+            "feelings": [
+                ("hated", "being picked up", 5),
+                ("loved", "the laser pointer", 2),
+                ("loved", "chin scratches", 1),
+            ],
+        }
+    },
     "favourites": {
         "friend": {"chats": 50, "affection": 70, "chosen": True, "feelings": [("loved", "lap naps", 1)]},
         "new": {"chats": 4, "affection": -35, "feelings": [("hated", "being chased", 1)]},
     },
-    "betrayal": {"friend": {"chats": 60, "affection": 62, "chosen": True,
-                            "feelings": [("loved", "belly rubs", 2)]}},
+    "betrayal": {"friend": {"chats": 60, "affection": 62, "chosen": True, "feelings": [("loved", "belly rubs", 2)]}},
     "jealous-friend": {"friend": {"chats": 50, "affection": 65, "chosen": True}},
     **discord_scenes.SETUPS,
     **marathon_scenes.SETUPS,
@@ -478,6 +500,7 @@ HOLDING_UP = [(1, 10), (11, 20), (21, 30), (31, 10**6)]  # replies into a scene,
 @dataclass
 class Played:
     """One reply in a simulation, for the measures at the end."""
+
     reply: str
     seconds: float
     position: int  # how many replies into its scene: 1 for the first
@@ -509,8 +532,10 @@ def measures(played: list[Played]) -> list[str]:
         f"{_percent(sum(says_sound(p.reply) for p in played), n)} say one out loud",
         f"length: {average([len(p.reply) for p in played])} characters on average",
         f"passive starts (tilts, looks, stares...): {_percent(sum(bool(PASSIVE_START.match(p.reply)) for p in played), n)}",
-        "feelings: " + ", ".join(f"{sum(p.feeling == f for p in played)} {f}"
-                                 for f in ("loved", "liked", "neutral", "disliked", "hated"))
+        "feelings: "
+        + ", ".join(
+            f"{sum(p.feeling == f for p in played)} {f}" for f in ("loved", "liked", "neutral", "disliked", "hated")
+        )
         + f"; {sum(p.held_against for p in played)} held against someone (only real mistreatment should be)",
         f"emoji: {_percent(sum(p.reacted for p in played), n)} of the messages he answered got a reaction too",
     ]
@@ -547,6 +572,7 @@ def scenes_for(pack: str | None, scene: str | None = None) -> list[str]:
 @dataclass
 class Step:
     """One finished reply, for progress updates."""
+
     done: int
     total: int
     scene: str
@@ -565,8 +591,9 @@ def step_parts(step: tuple[str, ...]) -> tuple[str, str, str]:
 
 
 def count_replies(scenes: list[str]) -> int:
-    return sum(1 for name in scenes for step in SCENES[name]
-               if step_parts(step)[0] != "time" and step_parts(step)[2] != "chat")
+    return sum(
+        1 for name in scenes for step in SCENES[name] if step_parts(step)[0] != "time" and step_parts(step)[2] != "chat"
+    )
 
 
 def removed_words(raw: str, reply: str) -> list[str]:
@@ -604,8 +631,9 @@ def checks(reply: str, raw: str, earlier: list[str], ignore: set[str] = frozense
     return found
 
 
-async def _seed_people(db: Database, guild_id: int, people: dict[str, tuple[int, str]], setup: dict[str, dict]
-                       ) -> list[str]:
+async def _seed_people(
+    db: Database, guild_id: int, people: dict[str, tuple[int, str]], setup: dict[str, dict]
+) -> list[str]:
     """Start a scene with everyone's history as SETUPS says, and no memories or gifts from earlier scenes.
     Returns lines describing it."""
     for table in ("profiles", "memories", "belongings"):
@@ -615,14 +643,18 @@ async def _seed_people(db: Database, guild_id: int, people: dict[str, tuple[int,
         seed = {**DEFAULT_SEEDS.get(who, {}), **setup.get(who, {})}
         user_id, name = people[who]
         await db.touch_profile(guild_id, user_id, name, chatted=False)
-        await db.conn.execute("UPDATE profiles SET chats = ? WHERE guild_id = ? AND user_id = ?",
-                              (seed.get("chats", 0), guild_id, user_id))
+        await db.conn.execute(
+            "UPDATE profiles SET chats = ? WHERE guild_id = ? AND user_id = ?",
+            (seed.get("chats", 0), guild_id, user_id),
+        )
         feelings = [Feeling(about, feeling, now - days * 86400) for feeling, about, days in seed.get("feelings", [])]
         await db.save_feelings(guild_id, user_id, seed.get("affection", 0), feelings, seed.get("chosen", False))
         if who in setup:
             history = ", ".join(f"{f.feeling} {f.about}" for f in feelings)
-            described.append(f"{name} {seed.get('affection', 0):+.0f}{' chosen' if seed.get('chosen') else ''}"
-                             + (f" ({history})" if history else ""))
+            described.append(
+                f"{name} {seed.get('affection', 0):+.0f}{' chosen' if seed.get('chosen') else ''}"
+                + (f" ({history})" if history else "")
+            )
     return described
 
 
@@ -687,9 +719,15 @@ async def _engine_back(bot: WhiskersBot) -> bool:
     return True
 
 
-async def run_scenes(bot: WhiskersBot, guild_id: int, owner_id: int, owner_name: str, scenes: list[str],
-                     on_step: Callable[[Step], Awaitable[None]] | None = None,
-                     lines: list[str] | None = None) -> str:
+async def run_scenes(
+    bot: WhiskersBot,
+    guild_id: int,
+    owner_id: int,
+    owner_name: str,
+    scenes: list[str],
+    on_step: Callable[[Step], Awaitable[None]] | None = None,
+    lines: list[str] | None = None,
+) -> str:
     """Play the scenes and return the transcript. `lines` fills up as it goes, so a caller can still
     share what was played if something fails halfway."""
     cfg = bot.cfg
@@ -700,8 +738,11 @@ async def run_scenes(bot: WhiskersBot, guild_id: int, owner_id: int, owner_name:
     await db.connect()
     ids = itertools.count(int(time.time() * 1000) << 22)  # increasing, like Discord message IDs
     lines = [] if lines is None else lines
-    lines += [f"Whiskers simulation · code {getattr(bot, 'version', 'unknown')} · model: {bot.engine.description} · "
-              f"temperature {cfg.temperature} · {cfg.cat_gender} · scene note {cfg.scene_note} the message", ""]
+    lines += [
+        f"Whiskers simulation · code {getattr(bot, 'version', 'unknown')} · model: {bot.engine.description} · "
+        f"temperature {cfg.temperature} · {cfg.cat_gender} · scene note {cfg.scene_note} the message",
+        "",
+    ]
     total, done = count_replies(scenes), 0
     flagged: dict[str, int] = {}
     played: list[Played] = []
@@ -710,8 +751,14 @@ async def run_scenes(bot: WhiskersBot, guild_id: int, owner_id: int, owner_name:
         real = await bot.db.journal(guild_id)
         await db.set_journal(guild_id, real.text, "copied for simulation")
         await db.set_can_speak(guild_id, real.can_speak)
-        people = {"owner": (owner_id, owner_name), "friend": FRIEND, "new": NEWCOMER, "regular": REGULAR,
-                  "mod": MOD, "shy": SHY}
+        people = {
+            "owner": (owner_id, owner_name),
+            "friend": FRIEND,
+            "new": NEWCOMER,
+            "regular": REGULAR,
+            "mod": MOD,
+            "shy": SHY,
+        }
         rooms = itertools.count(1000)
         for number, name in enumerate(scenes):
             brain = Brain(cfg, db, bot.llm, bot.scheduler, rng=random.Random(number))
@@ -747,15 +794,28 @@ async def run_scenes(bot: WhiskersBot, guild_id: int, owner_id: int, owner_name:
                     user_id, user_name = people[who]
                     involved.add(user_id)
                     room = how in ("room", "aside")  # Whiskers decides, as in a busy home channel
-                    msg = Incoming(next(ids), guild_id, channel_id, user_id, user_name, text, time.time(),
-                                   mentions_me=how == "direct", replies_to_me=how == "reply", owner_id=owner_id,
-                                   replies_to_other=how == "aside")
-                    decision = await brain.observe(msg, GuildSettings(name_trigger=room), 0,
-                                                   home=how == "chime" or room)
+                    msg = Incoming(
+                        next(ids),
+                        guild_id,
+                        channel_id,
+                        user_id,
+                        user_name,
+                        text,
+                        time.time(),
+                        mentions_me=how == "direct",
+                        replies_to_me=how == "reply",
+                        owner_id=owner_id,
+                        replies_to_other=how == "aside",
+                    )
+                    decision = await brain.observe(
+                        msg, GuildSettings(name_trigger=room), 0, home=how == "chime" or room
+                    )
                     reacted = f"    (reacts with {decision.reaction})" if decision.reaction else ""
                     props.update(keywords(text, limit=20))
-                    said = {"reply": f"{user_name} (replying to {cat}): {text}",
-                            "aside": f"{user_name} (replying to someone else): {text}"}.get(how, f"{user_name}: {text}")
+                    said = {
+                        "reply": f"{user_name} (replying to {cat}): {text}",
+                        "aside": f"{user_name} (replying to someone else): {text}",
+                    }.get(how, f"{user_name}: {text}")
                     if how == "chat" or (room and decision.reply != "home"):
                         lines += [said] + ([reacted] if reacted else [])
                         if room:
@@ -780,7 +840,8 @@ async def run_scenes(bot: WhiskersBot, guild_id: int, owner_id: int, owner_name:
                         async with bot.scheduler.background_turn():  # real chat goes first
                             started = time.monotonic()  # time spent waiting for real chat doesn't count
                             reply = await asyncio.wait_for(
-                                brain.compose(msg, kind, ready=ready, react=react), timeout=REPLY_TIMEOUT,
+                                brain.compose(msg, kind, ready=ready, react=react),
+                                timeout=REPLY_TIMEOUT,
                             )
                         break
                     except LLMError as error:  # if the AI engine restarted, carry on once it's back
@@ -808,12 +869,16 @@ async def run_scenes(bot: WhiskersBot, guild_id: int, owner_id: int, owner_name:
                     feeling, about, affection, change = felt
                     held = feeling in ("disliked", "hated") and brain.mean_to_him(about, text)
                     played[-1].feeling, played[-1].held_against = feeling, held
-                    lines.append(f"    (feels {feeling} about {user_name}{': ' + about if about else ''} · "
-                                 f"affection {affection:+.0f}{' · held against them' if held else ''})")
+                    lines.append(
+                        f"    (feels {feeling} about {user_name}{': ' + about if about else ''} · "
+                        f"affection {affection:+.0f}{' · held against them' if held else ''})"
+                    )
                     if change == "chosen":
                         lines.append(f"    ★ {cat} chose {user_name} as one of {brain.pronouns['his']} people")
                     elif change == "dropped":
-                        lines.append(f"    ✗ {cat} no longer counts {user_name} as one of {brain.pronouns['his']} people")
+                        lines.append(
+                            f"    ✗ {cat} no longer counts {user_name} as one of {brain.pronouns['his']} people"
+                        )
                 if felt_emoji:
                     lines.append(f"    (reacts with {felt_emoji[0]} after replying)")
                 if found:
@@ -824,8 +889,9 @@ async def run_scenes(bot: WhiskersBot, guild_id: int, owner_id: int, owner_name:
                 done += 1
                 log.info("Simulation %d/%d (%s): %s -> %s", done, total, name, text, reply)
                 if on_step:
-                    await on_step(Step(done, total, name, number + 1, len(scenes), user_name, text, note, reply,
-                                       seconds))
+                    await on_step(
+                        Step(done, total, name, number + 1, len(scenes), user_name, text, note, reply, seconds)
+                    )
                 # Untimed work between replies, as in real chat while people type. Each step is a chore: it
                 # waits while real chat is going on and stops as soon as someone talks to Whiskers.
                 memory = await _write_memory(bot, brain, db, channel_id)
@@ -839,9 +905,13 @@ async def run_scenes(bot: WhiskersBot, guild_id: int, owner_id: int, owner_name:
                     log.warning("Simulation: couldn't get the next reply ready: %s", error or "it took too long")
             if lines[-1]:
                 lines.append("")
-            feelings_now = [f"{p.name} {p.affection:+.0f}" + (" (human)" if p.user_id == owner_id else "")
-                            + (" chosen" if p.chosen else "")
-                            for p in await db.people(guild_id, 10) if p.user_id in involved]
+            feelings_now = [
+                f"{p.name} {p.affection:+.0f}"
+                + (" (human)" if p.user_id == owner_id else "")
+                + (" chosen" if p.chosen else "")
+                for p in await db.people(guild_id, 10)
+                if p.user_id in involved
+            ]
             if feelings_now:
                 lines += [f"    (how {cat} feels now: {' · '.join(feelings_now)})", ""]
             _keep_transcript(cfg, lines)

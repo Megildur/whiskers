@@ -1,4 +1,5 @@
 """Talks to the model through the OpenAI-compatible chat API (llama-server, Ollama, ...)."""
+
 from __future__ import annotations
 
 import asyncio
@@ -83,16 +84,21 @@ class LLMClient:
             if file.name not in kept:
                 self._delete(file.name)
         if self._system_files or self._saved:
-            log.info("Kept from before the restart: Whiskers' prompt%s and %d channel%s.",
-                     "s" if len(self._system_files) != 1 else "", len(self._saved), "s" if len(self._saved) != 1 else "")
+            log.info(
+                "Kept from before the restart: Whiskers' prompt%s and %d channel%s.",
+                "s" if len(self._system_files) != 1 else "",
+                len(self._saved),
+                "s" if len(self._saved) != 1 else "",
+            )
 
     def _write_manifest(self) -> None:
         folder = getattr(self.engine, "slot_dir", None)
         if folder is None:
             return
-        data = {"systems": [[system, filename] for system, filename in self._system_files.items()],
-                "channels": [[conversation, filename, system]
-                             for conversation, (filename, system) in self._saved.items()]}
+        data = {
+            "systems": [[system, filename] for system, filename in self._system_files.items()],
+            "channels": [[conversation, filename, system] for conversation, (filename, system) in self._saved.items()],
+        }
         try:
             temporary = folder / (MANIFEST + ".tmp")
             temporary.write_text(json.dumps(data), encoding="utf-8")
@@ -154,8 +160,13 @@ class LLMClient:
                     result = await self._slot_action(slot, "restore", filename)
                     self._prefixes[slot] = prefix
                     self._delete(filename)
-                    log.info("Restored channel %s's conversation into slot %d (%s tokens in %.1fs).", conversation,
-                             slot, result.get("n_restored"), result.get("seconds", 0))
+                    log.info(
+                        "Restored channel %s's conversation into slot %d (%s tokens in %.1fs).",
+                        conversation,
+                        slot,
+                        result.get("n_restored"),
+                        result.get("seconds", 0),
+                    )
                     return slot
                 self._delete(filename)
             if self._prefixes.get(slot) != system:
@@ -178,8 +189,12 @@ class LLMClient:
         filename = self._system_files[system] = self._system_files.pop(system)  # now the most recently used
         result = await self._slot_action(slot, "restore", filename)
         self._prefixes[slot] = system
-        log.info("Copied Whiskers' prompt into slot %d (%s tokens in %.1fs).", slot, result.get("n_restored"),
-                 result.get("seconds", 0))
+        log.info(
+            "Copied Whiskers' prompt into slot %d (%s tokens in %.1fs).",
+            slot,
+            result.get("n_restored"),
+            result.get("seconds", 0),
+        )
         return True
 
     def has_system_copy(self, system: str) -> bool:
@@ -199,8 +214,9 @@ class LLMClient:
                 filename = self._system_files.pop(next(iter(self._system_files)))
             else:
                 used = set(self._system_files.values())
-                filename = next(name for name in (f"system-{n}.bin" for n in range(1, SYSTEM_COPIES + 1))
-                                if name not in used)
+                filename = next(
+                    name for name in (f"system-{n}.bin" for n in range(1, SYSTEM_COPIES + 1)) if name not in used
+                )
         await self._slot_action(slot, "save", filename)
         self._system_files[system] = filename
         self._write_manifest()
@@ -217,8 +233,14 @@ class LLMClient:
             old = next(iter(self._saved))
             self._delete(self._saved.pop(old)[0])
         self._write_manifest()
-        log.info("Saved channel %s's conversation from slot %d %s (%s tokens in %.1fs).", conversation, slot, why,
-                 result.get("n_saved"), result.get("seconds", 0))
+        log.info(
+            "Saved channel %s's conversation from slot %d %s (%s tokens in %.1fs).",
+            conversation,
+            slot,
+            why,
+            result.get("n_saved"),
+            result.get("seconds", 0),
+        )
 
     async def save_open_conversations(self) -> None:
         """Before shutting down: save the channels Whiskers has open, so after a restart each one comes back
@@ -242,8 +264,9 @@ class LLMClient:
         started = time.monotonic()
         url = f"{self.engine.base_url.removesuffix('/v1')}/slots/{slot}?action={action}"
         try:
-            async with self._get_session().post(url, json={"filename": filename},
-                                                timeout=aiohttp.ClientTimeout(total=120)) as resp:
+            async with self._get_session().post(
+                url, json={"filename": filename}, timeout=aiohttp.ClientTimeout(total=120)
+            ) as resp:
                 if resp.status != 200:
                     raise LLMError(f"{action} failed: HTTP {resp.status}: {(await resp.text())[:200]}")
                 result = await resp.json()
@@ -330,7 +353,10 @@ class LLMClient:
         timeout = aiohttp.ClientTimeout(total=600, sock_connect=10, sock_read=300)
         try:
             async with self._get_session().post(
-                f"{self.engine.base_url}/chat/completions", json=body, headers=headers, timeout=timeout,
+                f"{self.engine.base_url}/chat/completions",
+                json=body,
+                headers=headers,
+                timeout=timeout,
             ) as resp:
                 if resp.status != 200:
                     raise LLMError(f"HTTP {resp.status}: {(await resp.text())[:300]}")
@@ -379,10 +405,16 @@ class LLMClient:
         if "<think>" in text:  # thinking never finished; nothing usable after it
             text = text.split("<think>", 1)[0]
         prompt_tokens, cached_tokens = int(timings.get("prompt_n") or 0), int(timings.get("cache_n") or 0)
-        log.debug("Read %d prompt tokens (%d cached) and wrote %d tokens in %.1fs", prompt_tokens, cached_tokens,
-                  tokens, seconds)
-        return ChatResult(text=text.strip(), tokens=tokens, seconds=seconds, prompt_tokens=prompt_tokens,
-                          cached_tokens=cached_tokens)
+        log.debug(
+            "Read %d prompt tokens (%d cached) and wrote %d tokens in %.1fs",
+            prompt_tokens,
+            cached_tokens,
+            tokens,
+            seconds,
+        )
+        return ChatResult(
+            text=text.strip(), tokens=tokens, seconds=seconds, prompt_tokens=prompt_tokens, cached_tokens=cached_tokens
+        )
 
 
 def parse_json(text: str) -> dict | None:
@@ -398,7 +430,7 @@ def parse_json(text: str) -> dict | None:
     start, end = text.find("{"), text.rfind("}")
     if start != -1 and end > start:
         try:
-            value = json.loads(text[start:end + 1])
+            value = json.loads(text[start : end + 1])
             return value if isinstance(value, dict) else None
         except ValueError:
             return None

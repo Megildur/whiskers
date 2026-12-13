@@ -1,4 +1,5 @@
 """The chat log: what was said, what he was told, what the model wrote and what was posted."""
+
 import asyncio
 import json
 import logging
@@ -55,8 +56,13 @@ def play(cfg, tmp_path, reply, logs_chat=True, content="Hello whiskers", reporte
 def test_the_log_shows_the_message_what_he_was_told_what_the_model_wrote_and_what_went_out(cfg, tmp_path):
     handler = collecting()
     try:
-        reply = {"scene": "Brandon said hello; Whiskers greets him", "reply": "*darts over to rub against his legs* MRRP!",
-                 "feeling": "liked", "about": "greeting", "now": "on the floor by Brandon"}
+        reply = {
+            "scene": "Brandon said hello; Whiskers greets him",
+            "reply": "*darts over to rub against his legs* MRRP!",
+            "feeling": "liked",
+            "about": "greeting",
+            "now": "on the floor by Brandon",
+        }
         posted = play(cfg, tmp_path, reply, reported=(120, 2900))
     finally:
         chat_log.removeHandler(handler)
@@ -67,15 +73,23 @@ def test_the_log_shows_the_message_what_he_was_told_what_the_model_wrote_and_wha
     assert '"scene": "Brandon said hello; Whiskers greets him"' in text  # his private note, as the model wrote it
     assert f"posted: {posted[0]}" in text
     assert "feeling: liked about greeting" in text and "timing: posted after" in text
-    assert re.search(r"timing: posted after [\d.]+s, done after [\d.]+s; read 120 new prompt tokens \(2900 cached\), "
-                     r"wrote 10$", text, re.M)
+    assert re.search(
+        r"timing: posted after [\d.]+s, done after [\d.]+s; read 120 new prompt tokens \(2900 cached\), "
+        r"wrote 10$",
+        text,
+        re.M,
+    )
 
 
 def test_a_message_is_one_line_in_the_log_and_a_percent_sign_is_not_a_format_code(cfg, tmp_path):
     handler = collecting()
     try:
-        play(cfg, tmp_path, {"scene": "s", "reply": "*purrs*", "feeling": "neutral", "about": "", "now": "on the floor"},
-             content="100% sure\nthis is two lines")
+        play(
+            cfg,
+            tmp_path,
+            {"scene": "s", "reply": "*purrs*", "feeling": "neutral", "about": "", "now": "on the floor"},
+            content="100% sure\nthis is two lines",
+        )
     finally:
         chat_log.removeHandler(handler)
     said = next(entry for entry in handler.entries if "100% sure" in entry and entry.startswith("#"))
@@ -86,7 +100,10 @@ def test_a_message_is_one_line_in_the_log_and_a_percent_sign_is_not_a_format_cod
 
 def test_the_chat_log_has_its_own_logger_so_the_chat_cogs_errors_still_reach_whiskers_log():
     from whiskers.cogs import chat
-    assert chat.log is not chat_log and chat.log.propagate  # sharing a name once hid every send failure from whiskers.log
+
+    assert (
+        chat.log is not chat_log and chat.log.propagate
+    )  # sharing a name once hid every send failure from whiskers.log
 
 
 def test_a_failing_log_entry_never_costs_a_posted_reply_its_place_in_the_chat(cfg, tmp_path, monkeypatch):
@@ -96,15 +113,21 @@ def test_a_failing_log_entry_never_costs_a_posted_reply_its_place_in_the_chat(cf
         raise RuntimeError("log trouble")
 
     monkeypatch.setattr(Brain, "_log_reply", broken)
-    posted = play(cfg, tmp_path, {"scene": "s", "reply": "*purrs*", "feeling": "neutral", "about": "", "now": "on the floor"})
+    posted = play(
+        cfg, tmp_path, {"scene": "s", "reply": "*purrs*", "feeling": "neutral", "about": "", "now": "on the floor"}
+    )
     assert posted == ["*purrs*"]
 
 
 def test_a_simulations_made_up_chat_stays_out_of_the_log(cfg, tmp_path):
     handler = collecting()
     try:
-        play(cfg, tmp_path, {"scene": "s", "reply": "*purrs*", "feeling": "neutral", "about": "", "now": "on the floor"},
-             logs_chat=False)
+        play(
+            cfg,
+            tmp_path,
+            {"scene": "s", "reply": "*purrs*", "feeling": "neutral", "about": "", "now": "on the floor"},
+            logs_chat=False,
+        )
     finally:
         chat_log.removeHandler(handler)
     assert handler.entries == []

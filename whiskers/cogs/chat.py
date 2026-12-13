@@ -1,4 +1,5 @@
 """Listens to Discord messages and hands them to the brain."""
+
 from __future__ import annotations
 
 import asyncio
@@ -144,8 +145,9 @@ class Chat(commands.Cog):
                 channel = guild.get_channel_or_thread(channel_id)
                 if channel is None or rule_for(rules, channel_chain(channel)) != "allow" or not self._can_send(channel):
                     continue  # only in its home channels
-                job = await bot.brain.start_mischief(guild.id, channel_id, settings.mischief,
-                                                     settings.owner_id or guild.owner_id or 0)
+                job = await bot.brain.start_mischief(
+                    guild.id, channel_id, settings.mischief, settings.owner_id or guild.owner_id or 0
+                )
                 if job:
                     task = asyncio.create_task(self._answer(job, channel))
                     self._tasks.add(task)
@@ -160,8 +162,11 @@ class Chat(commands.Cog):
             if content_type == "image/gif" or attachment.filename.lower().endswith(".gif"):
                 extras.append("[sends a gif]")
                 continue
-            extras.append({"image": "[sends a picture]", "video": "[sends a video]", "audio": "[sends a voice clip]"}
-                          .get(content_type.split("/")[0], "[sends a file]"))
+            extras.append(
+                {"image": "[sends a picture]", "video": "[sends a video]", "audio": "[sends a voice clip]"}.get(
+                    content_type.split("/")[0], "[sends a file]"
+                )
+            )
         extras += [f"[sends a sticker: {sticker.name}]" for sticker in message.stickers]
         if not content and message.embeds:
             extras.append("[shares a link]")
@@ -206,8 +211,12 @@ class Chat(commands.Cog):
             channel = message.channel.id
             if channel not in self._cant_react:  # say so once, or a missing permission looks like a quiet cat
                 self._cant_react.add(channel)
-                log.warning("Can't add emoji reactions in %s (it needs the Add Reactions and Read Message History "
-                            "permissions): %s", channel, error)
+                log.warning(
+                    "Can't add emoji reactions in %s (it needs the Add Reactions and Read Message History "
+                    "permissions): %s",
+                    channel,
+                    error,
+                )
         except DISCORD_REST_ERRORS:
             pass
 
@@ -221,16 +230,20 @@ class Chat(commands.Cog):
             answering = job.kind != "mischief"  # mischief Whiskers started himself isn't an answer to anyone
             if answering and (job.kind == "direct" or self.bot.brain.last_message_id(msg.channel_id) != msg.message_id):
                 reference = discord.MessageReference(
-                    message_id=msg.message_id, channel_id=msg.channel_id, guild_id=msg.guild_id or None,
+                    message_id=msg.message_id,
+                    channel_id=msg.channel_id,
+                    guild_id=msg.guild_id or None,
                     fail_if_not_exists=False,
                 )
-            allowed = discord.AllowedMentions(everyone=False, roles=False, users=False,
-                                              replied_user=settings.ping_on_reply)
+            allowed = discord.AllowedMentions(
+                everyone=False, roles=False, users=False, replied_user=settings.ping_on_reply
+            )
             first: int | None = None
             for chunk in split_message(text):
                 try:
-                    sent = await channel.send(chunk, reference=reference if first is None else None,
-                                              allowed_mentions=allowed)
+                    sent = await channel.send(
+                        chunk, reference=reference if first is None else None, allowed_mentions=allowed
+                    )
                 except DISCORD_REST_ERRORS as error:
                     log.warning("Couldn't send a reply in %s: %s", msg.channel_id, error or type(error).__name__)
                     break
@@ -243,8 +256,12 @@ class Chat(commands.Cog):
                 await self._react(partial(message_id), emoji)
 
         try:
-            await self.bot.brain.respond(job, typing=lambda: typing_indicator(channel), deliver=deliver,
-                                         react=react if settings.reactions and msg.guild_id else None)
+            await self.bot.brain.respond(
+                job,
+                typing=lambda: typing_indicator(channel),
+                deliver=deliver,
+                react=react if settings.reactions and msg.guild_id else None,
+            )
         except LLMError as error:
             log.warning("Couldn't think of a reply: %s", error)
         except Exception:

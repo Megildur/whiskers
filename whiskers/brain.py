@@ -3,6 +3,7 @@
 Nothing in here touches Discord directly, so it can be tested on its own. cogs/chat.py turns Discord
 messages into `Incoming` and sends what comes back.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -17,55 +18,135 @@ from datetime import datetime, timezone
 
 from .config import Config
 from .db import (
-    BELONGINGS_KEPT, FEELING_WEIGHT, Belonging, ChannelRule, Database, Feeling, GuildSettings, Journal, Memory, Profile, StoredMessage, mistreated,
-    retold, same_thing,
+    BELONGINGS_KEPT,
+    FEELING_WEIGHT,
+    Belonging,
+    ChannelRule,
+    Database,
+    Feeling,
+    GuildSettings,
+    Journal,
+    Memory,
+    Profile,
+    StoredMessage,
+    mistreated,
+    retold,
+    same_thing,
 )
 from .llm import CHORES, ChatResult, LLMClient, LLMError, parse_json
 from .chatlog import chat_log, one_line
 from .moods import ARC_BEATS, ARC_LIFETIME, ARCS, Arc, arc_note, fixation_note, rhythm_day, wants_note
 from .resilience import transient_cause
 from .prompts import (
-    OLD_GIFTS_SCHEMA, PRONOUNS, SCENE_LIMIT, SUMMARY_SCHEMA, journal_from_lines, load_personality, old_gifts_messages,
-    parse_journal, prefill_messages,
-    reflection_messages, reflection_schema, reply_messages, reply_schema, reply_system_prompt, summary_messages,
-    transcript, without_dog_habits,
+    OLD_GIFTS_SCHEMA,
+    PRONOUNS,
+    SCENE_LIMIT,
+    SUMMARY_SCHEMA,
+    journal_from_lines,
+    load_personality,
+    old_gifts_messages,
+    parse_journal,
+    prefill_messages,
+    reflection_messages,
+    reflection_schema,
+    reply_messages,
+    reply_schema,
+    reply_system_prompt,
+    summary_messages,
+    transcript,
+    without_dog_habits,
 )
 from .scheduler import Scheduler
 from .text import (
-    PASSIVE_START, REACH, TOY, ago, as_stage_directions, cat_only, clean_reply, keywords, narration_as_action,
-    no_wagging, position_of, read_reply, repeated_actions, same_sound, says_sound, written_reply,
+    PASSIVE_START,
+    REACH,
+    TOY,
+    ago,
+    as_stage_directions,
+    cat_only,
+    clean_reply,
+    keywords,
+    narration_as_action,
+    no_wagging,
+    position_of,
+    read_reply,
+    repeated_actions,
+    same_sound,
+    says_sound,
+    written_reply,
 )
 
 log = logging.getLogger("whiskers.brain")
 
 CAT_WORDS = re.compile(
-    r"\b(cats?|kitty|kitties|kittens?|meow\w*|purr\w*|nya\w*|treats?|tuna|fish|catnip|laser|mouse|mice|yarn|zoomies)\b", re.I,
+    r"\b(cats?|kitty|kitties|kittens?|meow\w*|purr\w*|nya\w*|treats?|tuna|fish|catnip|laser|mouse|mice|yarn|zoomies)\b",
+    re.I,
 )
 # Emoji Whiskers reacts with, by what a message is about, and the chance of reacting to each.
 INSULT = r"(ugly|stupid|dumb|worst|annoying|mid|fat)"
 REACTIONS: list[tuple[re.Pattern, list[str], float]] = [
     # Rough handling in roleplay ("*kicks him*", "*pulls your tail*"): name-calling is checked before this.
-    (re.compile(r"\b((hits?|kicks?|slaps?|smacks?|shoves?|sprays?|swats?|yells? at) (you|him|whiskers|the cat)|"
-                r"pulls? (your|his|the cat'?s) tail)\b", re.I), ["😾", "🙀"], 0.6),
-    (re.compile(r"\b(good (kitty|cat|boy|girl)|pets?|petting|pat(s|ting)?|scritch\w*|"
-                r"scratch(es|ing)? (behind|under|your|his|him)|strok(e|es|ing) (your|his|him)|kiss(es|ing)?|boops?|"
-                r"booping|rubs? (your|his)|belly rubs?|brush(es|ing) (you|him)|cuddl\w*|snuggl\w*|hugs?|nuzzl\w*|"
-                r"love (you|u)|ily)\b|[❤💕🥰😍]", re.I), ["😻", "😽", "💕"], 0.5),
-    (re.compile(r"\b(treats?|tuna|fish|salmon|chicken|milk|kibble|bowl|feeds? (you|him)|feeding (you|him)|snacks?|dinner|lunch|"
-                r"breakfast|food|hungry|pizza|sushi|ramen|tacos?|cooking)\b|[🍕🍣🍜🐟🍗🌮🥛]", re.I),
-     ["🐟", "😋", "👀"], 0.4),
+    (
+        re.compile(
+            r"\b((hits?|kicks?|slaps?|smacks?|shoves?|sprays?|swats?|yells? at) (you|him|whiskers|the cat)|"
+            r"pulls? (your|his|the cat'?s) tail)\b",
+            re.I,
+        ),
+        ["😾", "🙀"],
+        0.6,
+    ),
+    (
+        re.compile(
+            r"\b(good (kitty|cat|boy|girl)|pets?|petting|pat(s|ting)?|scritch\w*|"
+            r"scratch(es|ing)? (behind|under|your|his|him)|strok(e|es|ing) (your|his|him)|kiss(es|ing)?|boops?|"
+            r"booping|rubs? (your|his)|belly rubs?|brush(es|ing) (you|him)|cuddl\w*|snuggl\w*|hugs?|nuzzl\w*|"
+            r"love (you|u)|ily)\b|[❤💕🥰😍]",
+            re.I,
+        ),
+        ["😻", "😽", "💕"],
+        0.5,
+    ),
+    (
+        re.compile(
+            r"\b(treats?|tuna|fish|salmon|chicken|milk|kibble|bowl|feeds? (you|him)|feeding (you|him)|snacks?|dinner|lunch|"
+            r"breakfast|food|hungry|pizza|sushi|ramen|tacos?|cooking)\b|[🍕🍣🍜🐟🍗🌮🥛]",
+            re.I,
+        ),
+        ["🐟", "😋", "👀"],
+        0.4,
+    ),
     (re.compile(r"\b(thunder|storm|fireworks|earthquake)\b|⛈", re.I), ["🙀"], 0.45),
     (re.compile(r"\b(baths?|vacuum|vet|dogs?|pupp(y|ies)|cucumber|spray bottle)\b|[🐶🛁]", re.I), ["🙀", "😾"], 0.45),
-    (re.compile(r"\b(laser|mouse|mice|yarn|toys?|balls?|wand|string|feathers?|birds?|bugs?|box(es)?|package|"
-                r"plays? with|dangl\w*|wiggl\w*)\b|[🐦📦🐭]", re.I), ["👀", "😼"], 0.4),
+    (
+        re.compile(
+            r"\b(laser|mouse|mice|yarn|toys?|balls?|wand|string|feathers?|birds?|bugs?|box(es)?|package|"
+            r"plays? with|dangl\w*|wiggl\w*)\b|[🐦📦🐭]",
+            re.I,
+        ),
+        ["👀", "😼"],
+        0.4,
+    ),
     (re.compile(r"\b(pspsps\w*|here kitty|kitty kitty|come here|c'?mere)\b", re.I), ["👀", "😺"], 0.4),
     (re.compile(r"\b(good ?night|gn+|sleep\w*|naps?|tired|bed ?time|exhausted)\b|[💤😴]", re.I), ["💤", "😴"], 0.45),
     (re.compile(r"\b(good ?morning|gm|morning)\b|[☀🌅]", re.I), ["☀️", "😺"], 0.4),
     (re.compile(r"\b(bye+|good ?bye|cya|see (you|ya)|gotta go|heading out|leaving|brb)\b", re.I), ["👋", "😿"], 0.35),
-    (re.compile(r"\b(congrats|congratulations|birthday|hbd|we won|gg|let'?s go+|got the job|passed|promoted)\b"
-                r"|[🎉🥳🎂🏆]", re.I), ["🎉", "😸"], 0.5),
-    (re.compile(r"\b(sad|crying|cried|bad day|depressed|lonely|stressed|failed|hospital|miss (you|u|him|her))\b|[😢😞💔]",
-                re.I), ["😿", "🫂"], 0.45),
+    (
+        re.compile(
+            r"\b(congrats|congratulations|birthday|hbd|we won|gg|let'?s go+|got the job|passed|promoted)\b"
+            r"|[🎉🥳🎂🏆]",
+            re.I,
+        ),
+        ["🎉", "😸"],
+        0.5,
+    ),
+    (
+        re.compile(
+            r"\b(sad|crying|cried|bad day|depressed|lonely|stressed|failed|hospital|miss (you|u|him|her))\b|[😢😞💔]",
+            re.I,
+        ),
+        ["😿", "🫂"],
+        0.45,
+    ),
     (re.compile(r"\b(lol|lmao+|lmfao|haha+|rofl|i'?m dead)\b|[😂🤣💀]", re.I), ["😹"], 0.2),
     (re.compile(r"\b(cats?|kitty|kitties|kittens?|meow\w*|purr\w*)\b|[🐱😺😸🐈]", re.I), ["😼", "🐾"], 0.4),
     (re.compile(r"\b(hi|hello|hey|hiya|welcome)\b|👋", re.I), ["👋", "😺"], 0.25),
@@ -82,7 +163,11 @@ FEELING_REACTIONS = {
 RANDOM_REACTIONS = ["🐾", "👀", "😺"]
 REACTION_GAP = 20  # seconds between reactions in a channel, so a busy chat isn't covered in emoji
 FALLBACK_ACTIONS = [
-    "*stares at you, then slowly blinks*", "*flicks tail*", "mrrp?", "*yawns and stretches*", "*tilts head*",
+    "*stares at you, then slowly blinks*",
+    "*flicks tail*",
+    "mrrp?",
+    "*yawns and stretches*",
+    "*tilts head*",
 ]
 # DRY sampling stops a model from repeating the same phrases message after message (llama.cpp only).
 ANTI_REPEAT = {"dry_multiplier": 0.8, "dry_base": 1.75, "dry_allowed_length": 2, "dry_penalty_last_n": 1024}
@@ -122,6 +207,7 @@ QUIET_AFTER = 4  # messages in a row without a cat sound before Whiskers is remi
 @dataclass(frozen=True)
 class MischiefLevel:
     """How often Whiskers starts trouble on his own (/whiskers mischief)."""
+
     gap: float  # seconds between starting something unprompted in one channel
     chance: float  # chance at each check (about once a minute) while a home channel is quiet
     nudge: float  # chance that a reply comes with a note to start something too, not just react
@@ -133,7 +219,9 @@ MISCHIEF = {
     "often": MischiefLevel(gap=40 * 60, chance=1 / 6, nudge=0.35),
 }
 FIXATION_CHANCE = 0.2  # chance that a reply comes with his fixation of the moment (moods.fixation_note); more often and he keeps walking off from people
-ARC_CHANCE = 0.5  # chance that something he starts on his own is a game that carries on (moods.ARCS) rather than a one-off
+ARC_CHANCE = (
+    0.5  # chance that something he starts on his own is a game that carries on (moods.ARCS) rather than a one-off
+)
 # Things Whiskers might start on his own, with the words that show he's done one lately. One is picked at
 # random each time, skipping any he did recently, so a quiet channel doesn't get the same antic over and over.
 MISCHIEF_IDEAS: list[tuple[str, str]] = [
@@ -170,8 +258,11 @@ FOLLOW_UP_CHANCE = 0.5  # ...that their next message, if it isn't for someone el
 ROOM_WINDOW = 5 * 60  # someone who wrote in a channel within this is still around
 ANSWERED_TOGETHER = 3  # people waiting in one channel whom a single reply answers at once (Brain.respond)
 # A memory that may be about a gift, so the one-time read of old memories (find_old_gifts) only shows the model those.
-GIFT_WORDS = re.compile(r"\b(gave|give[sn]|gift\w*|bought|brought|received|handed|got (\w+ )?(a|an|some|new)|"
-                        r"made \w+ (a|an)|set up|present(ed|s))\b", re.I)
+GIFT_WORDS = re.compile(
+    r"\b(gave|give[sn]|gift\w*|bought|brought|received|handed|got (\w+ )?(a|an|some|new)|"
+    r"made \w+ (a|an)|set up|present(ed|s))\b",
+    re.I,
+)
 # Roleplay that sets a scene even without naming Whiskers: an action in *asterisks* or _underscores_, or
 # someone narrating what they do ("I put him in the tub").
 ROLEPLAY = re.compile(r"\*[^*\n]+\*|(?<!\w)_[^_\n]+_(?!\w)|^\s*(i|we)\s+\w+.*\b(him|his|her|the cat|kitty)\b", re.I)
@@ -206,6 +297,7 @@ class Decision:
 @dataclass
 class Prepared:
     """Notes for a channel's next reply, already read into the model's cache (Brain.prepare_next)."""
+
     notes: list[str]
     people: set[int]
     memories: set[int]
@@ -223,7 +315,9 @@ class ReplyJob:
     cancelled: bool = False
     folded: bool = False  # answered in someone else's reply (Brain._fold_waiting)
     queued_at: float = field(default_factory=time.monotonic)
-    task: asyncio.Task | None = None  # the task running respond(), so a job answered in another reply stops waiting at once
+    task: asyncio.Task | None = (
+        None  # the task running respond(), so a job answered in another reply stops waiting at once
+    )
 
 
 def rule_for(rules: dict[int, ChannelRule], chain: list[int]) -> str | None:
@@ -274,8 +368,10 @@ def relationship(chats: int, is_owner: bool = False, affection: float = 0.0, cho
         return "you like them and are happy to see them"
     if chats >= 2 or affection >= 5:
         return "you're getting to know them and starting to like them"
-    return ("new to you: you're curious about them and friendly, just a little reserved until you know them better. "
-            "You're not scared of them: they've given you no reason to be")
+    return (
+        "new to you: you're curious about them and friendly, just a little reserved until you know them better. "
+        "You're not scared of them: they've given you no reason to be"
+    )
 
 
 def relationship_label(chats: int, is_owner: bool = False, affection: float = 0.0, chosen: bool = False) -> str:
@@ -309,8 +405,9 @@ def likes_and_dislikes(feelings: list[Feeling]) -> tuple[list[str], list[str]]:
 
 
 class Brain:
-    def __init__(self, cfg: Config, db: Database, llm: LLMClient, scheduler: Scheduler,
-                 rng: random.Random | None = None) -> None:
+    def __init__(
+        self, cfg: Config, db: Database, llm: LLMClient, scheduler: Scheduler, rng: random.Random | None = None
+    ) -> None:
         self.cfg = cfg
         self.db = db
         self.llm = llm
@@ -338,7 +435,9 @@ class Brain:
         self._unsaved_now: dict[int, str] = {}  # channel -> the "now" note of the reply about to be recorded
         self._restored: set[int] = set()  # channels whose notes were looked up in the database after a restart
         self._raw: dict[int, str] = {}  # channel -> the model's last reply before any filtering, for simulations
-        self._felt: dict[int, tuple[str, str, float, str | None]] = {}  # channel -> last feeling, for simulations and the chat log
+        self._felt: dict[
+            int, tuple[str, str, float, str | None]
+        ] = {}  # channel -> last feeling, for simulations and the chat log
         self._news: dict[tuple[int, int], str] = {}  # (guild, person) -> a change of heart to mention next time
         self._warmed: dict[tuple[int, int], tuple[int, float]] = {}  # (guild, person) -> (day, affection gained)
         self._cooled: dict[tuple[int, int], tuple[int, float]] = {}  # (guild, person) -> (day, affection lost)
@@ -376,8 +475,9 @@ class Brain:
         """Remember a message from a channel Whiskers lives in and decide whether to react.
 
         In a home channel (one that's allowed with /whiskers channel allow) Whiskers answers every message."""
-        await self.db.add_message(msg.guild_id, msg.channel_id, msg.message_id, msg.author_id, msg.author_name,
-                                  msg.content, msg.created_at)
+        await self.db.add_message(
+            msg.guild_id, msg.channel_id, msg.message_id, msg.author_id, msg.author_name, msg.content, msg.created_at
+        )
         self._last_message[msg.channel_id] = msg.message_id
         if msg.guild_id:
             self._active_guild = msg.guild_id
@@ -386,11 +486,18 @@ class Brain:
         profile = await self.db.profile(msg.guild_id, msg.author_id)
         decision = self.decide(msg, settings, chattiness, fondness=self.fondness(msg, profile), home=home)
         self._room.setdefault(msg.channel_id, {})[msg.author_id] = (msg.author_name, msg.created_at)
-        await self.db.touch_profile(msg.guild_id, msg.author_id, msg.author_name,
-                                    chatted=decision.reply in ("direct", "home"))
+        await self.db.touch_profile(
+            msg.guild_id, msg.author_id, msg.author_name, chatted=decision.reply in ("direct", "home")
+        )
         outcome = f"will answer ({decision.reply})" if decision.reply else "won't answer"
-        self._chat("#%s %s: %s   [%s%s]", msg.channel_id, msg.author_name, one_line(msg.content), outcome,
-                      f", will react {decision.reaction}" if decision.reaction else "")
+        self._chat(
+            "#%s %s: %s   [%s%s]",
+            msg.channel_id,
+            msg.author_name,
+            one_line(msg.content),
+            outcome,
+            f", will react {decision.reaction}" if decision.reaction else "",
+        )
         return decision
 
     def set_owner(self, guild_id: int, owner_id: int) -> None:
@@ -406,12 +513,22 @@ class Brain:
             return 0.5
         return 1.0
 
-    def decide(self, msg: Incoming, settings: GuildSettings, chattiness: int, now: float | None = None,
-               fondness: float = 1.0, home: bool = False) -> Decision:
+    def decide(
+        self,
+        msg: Incoming,
+        settings: GuildSettings,
+        chattiness: int,
+        now: float | None = None,
+        fondness: float = 1.0,
+        home: bool = False,
+    ) -> Decision:
         now = time.time() if now is None else now
         decision = Decision()
-        talking_to_me = msg.is_dm or msg.mentions_me or msg.replies_to_me or (
-            settings.name_trigger and bool(self._name_pattern.search(msg.content))
+        talking_to_me = (
+            msg.is_dm
+            or msg.mentions_me
+            or msg.replies_to_me
+            or (settings.name_trigger and bool(self._name_pattern.search(msg.content)))
         )
         decision.to_me = bool(talking_to_me)
         if home:
@@ -475,8 +592,11 @@ class Brain:
     def others_here(self, channel_id: int, author_id: int, now: float) -> list[str]:
         """Names of the other people who wrote in a channel recently."""
         room = self._room.get(channel_id, {})
-        return [name for person, (name, at) in room.items()
-                if person not in (author_id, self.user_id) and now - at < ROOM_WINDOW]
+        return [
+            name
+            for person, (name, at) in room.items()
+            if person not in (author_id, self.user_id) and now - at < ROOM_WINDOW
+        ]
 
     def between_people(self, msg: Incoming) -> bool:
         """True for a message in a home channel that is clearly for someone else: a Discord reply to another person's message or an @mention of someone else ("@Brandon I'm holding the cat"), unless it's roleplay. Everything else in his own channel gets an answer, with several people around too: a guess at who a message was for ("hi", "Play with him", "Judas") skipped too many that were for him."""
@@ -555,8 +675,9 @@ class Brain:
         self._jobs[key] = job
         return job
 
-    async def start_mischief(self, guild_id: int, channel_id: int, level: str, owner_id: int = 0,
-                             now: float | None = None) -> ReplyJob | None:
+    async def start_mischief(
+        self, guild_id: int, channel_id: int, level: str, owner_id: int = 0, now: float | None = None
+    ) -> ReplyJob | None:
         """Sometimes, when a home channel goes quiet while people are still around, Whiskers starts some
         trouble on his own instead of waiting to be talked to. Checked about once a minute; returns the
         job to post, or None.
@@ -593,19 +714,34 @@ class Brain:
             game = self.rng.choice([a for a in ARCS if a.key != lately])  # not the same game twice in a row
             self._last_arc[channel_id] = game.key
             self._arcs[channel_id] = (game, ARC_BEATS + 1, now)
-        msg = Incoming(last.message_id, guild_id, channel_id, last.author_id, last.author_name, last.content,
-                       last.created_at, owner_id=owner_id)
+        msg = Incoming(
+            last.message_id,
+            guild_id,
+            channel_id,
+            last.author_id,
+            last.author_name,
+            last.content,
+            last.created_at,
+            owner_id=owner_id,
+        )
         job = ReplyJob("mischief", msg, (channel_id, 0))
         self._jobs[job.key] = job
         log.info("Whiskers is starting some mischief in channel %s.", channel_id)
         game = self.active_arc(channel_id, now)
-        self._chat("#%s Whiskers decides to start something himself%s", channel_id,
-                      f" (a game: {game[0].key})" if game and game[1] == ARC_BEATS + 1 else "")
+        self._chat(
+            "#%s Whiskers decides to start something himself%s",
+            channel_id,
+            f" (a game: {game[0].key})" if game and game[1] == ARC_BEATS + 1 else "",
+        )
         return job
 
-    async def respond(self, job: ReplyJob, typing: Callable[[], AbstractAsyncContextManager],
-                      deliver: Callable[[str], Awaitable[int | None]],
-                      react: Callable[[int, str], Awaitable[None]] | None = None) -> str | None:
+    async def respond(
+        self,
+        job: ReplyJob,
+        typing: Callable[[], AbstractAsyncContextManager],
+        deliver: Callable[[str], Awaitable[int | None]],
+        react: Callable[[int, str], Awaitable[None]] | None = None,
+    ) -> str | None:
         """Think of a reply and hand it to `deliver`, which posts it and returns the new message's ID.
         `react` (message ID, emoji) puts an emoji on the message it answers when Whiskers feels strongly about it.
 
@@ -616,7 +752,9 @@ class Brain:
         job.task = asyncio.current_task()
         try:
             async with AsyncExitStack() as stack:
-                if job.kind != "mischief":  # something he starts himself can still be cancelled by someone speaking first
+                if (
+                    job.kind != "mischief"
+                ):  # something he starts himself can still be cancelled by someone speaking first
                     await stack.enter_async_context(typing())
                 async with self.scheduler.reply_turn():
                     if job.cancelled or self.already_answered(job):
@@ -625,9 +763,13 @@ class Brain:
                     together = self._fold_waiting(job)
                     waited = time.monotonic() - job.queued_at
                     if waited >= 1:
-                        log.info("Answering %s in %s after %.0fs in the queue (%d more waiting).",
-                                 job.message.author_name, job.message.channel_id, waited,
-                                 self.scheduler.pending_replies - 1)
+                        log.info(
+                            "Answering %s in %s after %.0fs in the queue (%d more waiting).",
+                            job.message.author_name,
+                            job.message.channel_id,
+                            waited,
+                            self.scheduler.pending_replies - 1,
+                        )
                     posted: list[int | None] = []
                     if job.kind == "mischief":
                         await stack.enter_async_context(typing())
@@ -640,12 +782,19 @@ class Brain:
                             self.mark_posted(job.message.channel_id, message_id, time.time())
 
                     # The message is posted as soon as it's written; compose finishes Whiskers' notes after.
-                    text = await self.compose(job.message, job.kind, ready=post, react=react,
-                                              also=[j.message for j in together])
+                    text = await self.compose(
+                        job.message, job.kind, ready=post, react=react, also=[j.message for j in together]
+                    )
                     message_id = posted[0] if posted else None
                     if message_id is not None:
-                        await self.record_own_message(job.message, message_id, text, time.time(),
-                                                      unprompted=job.kind == "mischief", called=job.kind == "direct")
+                        await self.record_own_message(
+                            job.message,
+                            message_id,
+                            text,
+                            time.time(),
+                            unprompted=job.kind == "mischief",
+                            called=job.kind == "direct",
+                        )
                         channel = job.message.channel_id
                         read = max(self._read_upto.get(channel, 0), job.message.message_id)
                         for answered in [job, *together]:
@@ -673,9 +822,18 @@ class Brain:
         """The other people waiting for an answer in this channel, oldest first and at most ANSWERED_TOGETHER - 1, taken out of the queue so this reply answers them too. Answered one by one, the second person in a group waited a whole reply longer (about a minute on a CPU); one message that reacts to each of them is quicker for everyone and reads like a cat in a busy room. Someone who writes again after this starts waits for their own reply."""
         if job.kind not in ("direct", "home"):
             return []
-        waiting = sorted((j for j in self._jobs.values() if j is not job and j.key[0] == job.key[0]
-                          and j.kind in ("direct", "home") and not j.started and not j.cancelled),
-                         key=lambda j: j.queued_at)[:ANSWERED_TOGETHER - 1]
+        waiting = sorted(
+            (
+                j
+                for j in self._jobs.values()
+                if j is not job
+                and j.key[0] == job.key[0]
+                and j.kind in ("direct", "home")
+                and not j.started
+                and not j.cancelled
+            ),
+            key=lambda j: j.queued_at,
+        )[: ANSWERED_TOGETHER - 1]
         for other in waiting:
             other.cancelled = other.folded = True
             del self._jobs[other.key]
@@ -695,14 +853,30 @@ class Brain:
             return False
         return self._last_own.get(msg.channel_id, 0) > msg.message_id
 
-    async def record_own_message(self, msg: Incoming, message_id: int, text: str, created_at: float,
-                                 unprompted: bool = False, called: bool = False) -> None:
+    async def record_own_message(
+        self,
+        msg: Incoming,
+        message_id: int,
+        text: str,
+        created_at: float,
+        unprompted: bool = False,
+        called: bool = False,
+    ) -> None:
         """`called`: the reply answered someone who called Whiskers (mentioned, replied to or named him). The
         reply's scene note is kept with it, to remind Whiskers of it once the message itself is out of view."""
-        await self.db.add_message(msg.guild_id, msg.channel_id, message_id, self.user_id, self.name, text,
-                                  created_at, is_self=True, unprompted=unprompted,
-                                  scene=self._unsaved_scene.pop(msg.channel_id, ""),
-                                  now=self._unsaved_now.pop(msg.channel_id, ""))
+        await self.db.add_message(
+            msg.guild_id,
+            msg.channel_id,
+            message_id,
+            self.user_id,
+            self.name,
+            text,
+            created_at,
+            is_self=True,
+            unprompted=unprompted,
+            scene=self._unsaved_scene.pop(msg.channel_id, ""),
+            now=self._unsaved_now.pop(msg.channel_id, ""),
+        )
         now = time.time()
         self.mark_posted(msg.channel_id, message_id, created_at)
         if called:
@@ -788,8 +962,11 @@ class Brain:
             line += f" You love {', '.join(liked[:3])} with them."
         if disliked:
             line += f" You don't like {', '.join(disliked[:2])}."
-        hurt = [f for f in profile.feelings if f.feeling in ("disliked", "hated") and mistreated(f.about)
-                and now - f.at < RECENT_HURT]
+        hurt = [
+            f
+            for f in profile.feelings
+            if f.feeling in ("disliked", "hated") and mistreated(f.about) and now - f.at < RECENT_HURT
+        ]
         if hurt:
             line += f" You're still sore about the {hurt[-1].about} ({ago(now - hurt[-1].at)})."
         return line
@@ -804,11 +981,26 @@ class Brain:
         items = "; ".join(f"{b.item} (from {b.giver_name})" if b.giver_name else b.item for b in things)
         return f"Your own things, gifts you keep: {items}. They're yours to use when it fits."
 
-    def context_notes(self, owner_id: int, profiles: list[Profile], memories: list[Memory], scene: str | None = None,
-                      repeating: list[str] | None = None, news: list[str] | None = None,
-                      now: float | None = None, quiet: bool = False, mischief: str = "", doing: str = "",
-                      opening: str = "", left: str = "", wants: str = "", game: str = "",
-                      fixation: str = "", belongings: list[Belonging] | None = None, sound: str = "") -> list[str]:
+    def context_notes(
+        self,
+        owner_id: int,
+        profiles: list[Profile],
+        memories: list[Memory],
+        scene: str | None = None,
+        repeating: list[str] | None = None,
+        news: list[str] | None = None,
+        now: float | None = None,
+        quiet: bool = False,
+        mischief: str = "",
+        doing: str = "",
+        opening: str = "",
+        left: str = "",
+        wants: str = "",
+        game: str = "",
+        fixation: str = "",
+        belongings: list[Belonging] | None = None,
+        sound: str = "",
+    ) -> list[str]:
         """What Whiskers knows going into its next reply: who's around, what it remembers, where things stand.
         None of it depends on the next message, so it can be read ahead of time. The fixation goes last, because it comes and goes between replies and everything after a note that changes has to be read again."""
         now = time.time() if now is None else now
@@ -830,12 +1022,15 @@ class Brain:
                 note += " " + REACH[where]
             if TOY.search(doing) and where != "held":
                 note += " You're busy playing: keep at it unless someone does something with you or calls you."
-            notes.append(note + " If someone has just picked you up, put you down or moved you, you're where they "
-                                "put you now.")
+            notes.append(
+                note + " If someone has just picked you up, put you down or moved you, you're where they put you now."
+            )
         if left:
-            notes.append(f"When things last went quiet here you were {left}. You've had time to wander off since: "
-                         "if the newest message picks up from there, carry on from it; otherwise start from wherever "
-                         "a cat would be by now.")
+            notes.append(
+                f"When things last went quiet here you were {left}. You've had time to wander off since: "
+                "if the newest message picks up from there, carry on from it; otherwise start from wherever "
+                "a cat would be by now."
+            )
         if game:
             notes.append(game)
         if opening:
@@ -843,21 +1038,34 @@ class Brain:
         if repeating:
             notes.append(f"You've been repeating yourself ({', '.join(repeating)}). Do something different this time.")
         if sound:
-            notes.append(f"You've said {sound} in each of your last few messages. Make a different sound this time (a "
-                         "chirp, a trill, a meow, a purr, a yowl or a hiss, whatever fits) or none at all.")
+            notes.append(
+                f"You've said {sound} in each of your last few messages. Make a different sound this time (a "
+                "chirp, a trill, a meow, a purr, a yowl or a hiss, whatever fits) or none at all."
+            )
         if quiet:
-            notes.append("You haven't made a sound out loud in a while. A mrrp, meow, chirp or hiss would fit if the "
-                         "moment calls for one.")
+            notes.append(
+                "You haven't made a sound out loud in a while. A mrrp, meow, chirp or hiss would fit if the "
+                "moment calls for one."
+            )
         if mischief:
-            notes.append(f"You're in a mischievous mood: react to what just happened first, then add some trouble of "
-                         f"your own ({mischief}, perhaps), unless someone is sad, it's a serious moment or you're busy "
-                         "with a toy.")
+            notes.append(
+                f"You're in a mischievous mood: react to what just happened first, then add some trouble of "
+                f"your own ({mischief}, perhaps), unless someone is sad, it's a serious moment or you're busy "
+                "with a toy."
+            )
         if fixation:
             notes.append(fixation)
         return notes
 
-    def reply_note(self, msg: Incoming, kind: str, can_speak: bool = False, others: list[str] | None = None,
-                   idea: str = "", also: list[Incoming] | None = None) -> str:
+    def reply_note(
+        self,
+        msg: Incoming,
+        kind: str,
+        can_speak: bool = False,
+        others: list[str] | None = None,
+        idea: str = "",
+        also: list[Incoming] | None = None,
+    ) -> str:
         """Which message to answer, and how. `others` names the other people around in a home channel who aren't answered in this reply; `also` are other people's messages this one reply answers too."""
         latest = msg.content if len(msg.content) <= 160 else msg.content[:160] + "..."
         feeling = f'Your "feeling" is about {msg.author_name}.'
@@ -874,37 +1082,51 @@ class Brain:
             room = ""
             if others:
                 room = f" {', '.join(others)} {'is' if len(others) == 1 else 'are'} around too but not part of this."
-            return (f"Several people just said or did something: {'; '.join(said_by)}. Answer all of them in this one "
-                    f"message, {how}: react to each person by name, in the order that makes sense, carrying on from "
-                    f"what's been happening. Keep each person's doings apart: what one did, the others didn't.{room} "
-                    f"{feeling}")
+            return (
+                f"Several people just said or did something: {'; '.join(said_by)}. Answer all of them in this one "
+                f"message, {how}: react to each person by name, in the order that makes sense, carrying on from "
+                f"what's been happening. Keep each person's doings apart: what one did, the others didn't.{room} "
+                f"{feeling}"
+            )
         if kind == "direct" and can_speak:
-            return (f'{msg.author_name} {said}: "{latest}". Answer them as {self.name}, carrying on from what\'s been '
-                    f"happening. {feeling}")
+            return (
+                f'{msg.author_name} {said}: "{latest}". Answer them as {self.name}, carrying on from what\'s been '
+                f"happening. {feeling}"
+            )
         if kind == "direct":
-            return (f'{msg.author_name} {said}: "{latest}". React as a cat would, with actions and cat sounds but no '
-                    f"human words, carrying on from what's been happening. {feeling}")
+            return (
+                f'{msg.author_name} {said}: "{latest}". React as a cat would, with actions and cat sounds but no '
+                f"human words, carrying on from what's been happening. {feeling}"
+            )
         if kind == "home":  # Whiskers' own channel: it answers everything there, called by name or not
             how = "in your own way" if can_speak else "with actions and cat sounds but no human words"
             room = ""
             if others:
                 names = others[0] if len(others) == 1 else ", ".join(others[:-1]) + " and " + others[-1]
-                room = (f" {names} {'is' if len(others) == 1 else 'are'} here too, but this "
-                        f"one is only for {msg.author_name}. Keep each person's doings apart: what {msg.author_name} "
-                        f"did, {msg.author_name} did, not anyone else.")
-            return (f'{msg.author_name} {said}: "{latest}". React as a cat would, {how}, carrying on from what\'s '
-                    f"been happening.{room} If it's clearly meant for someone else, do your own cat thing nearby. "
-                    f"{feeling}")
+                room = (
+                    f" {names} {'is' if len(others) == 1 else 'are'} here too, but this "
+                    f"one is only for {msg.author_name}. Keep each person's doings apart: what {msg.author_name} "
+                    f"did, {msg.author_name} did, not anyone else."
+                )
+            return (
+                f'{msg.author_name} {said}: "{latest}". React as a cat would, {how}, carrying on from what\'s '
+                f"been happening.{room} If it's clearly meant for someone else, do your own cat thing nearby. "
+                f"{feeling}"
+            )
         if kind == "mischief":  # nobody said anything: Whiskers starts something himself (start_mischief)
             how = "in your own way" if can_speak else "with actions and cat sounds but no human words"
-            return (f'It has gone quiet: nobody has said anything for a few minutes (the last was {msg.author_name}: '
-                    f'"{latest}"). If you\'re still busy with a toy someone gave you, carry on playing with it in '
-                    f"some new way, {how}. Otherwise you're bored, so start some mischief of your own, {how}, and "
-                    f"make the people here part of it. This time: {idea or self.mischief_idea([])}, or something "
-                    f"just as new, not anything you've done lately. Fit it to what's been happening. Your "
-                    f'"feeling" is neutral.')
-        return (f'Nobody called you, but this caught your attention: {msg.author_name}: "{latest}". '
-                f"Join in as a cat would, or do your own cat thing nearby. {feeling}")
+            return (
+                f"It has gone quiet: nobody has said anything for a few minutes (the last was {msg.author_name}: "
+                f'"{latest}"). If you\'re still busy with a toy someone gave you, carry on playing with it in '
+                f"some new way, {how}. Otherwise you're bored, so start some mischief of your own, {how}, and "
+                f"make the people here part of it. This time: {idea or self.mischief_idea([])}, or something "
+                f"just as new, not anything you've done lately. Fit it to what's been happening. Your "
+                f'"feeling" is neutral.'
+            )
+        return (
+            f'Nobody called you, but this caught your attention: {msg.author_name}: "{latest}". '
+            f"Join in as a cat would, or do your own cat thing nearby. {feeling}"
+        )
 
     def last_feeling(self, channel_id: int) -> tuple[str, str, float, str | None] | None:
         """(feeling, about, affection now, "chosen"/"dropped"/None) from the last reply here, for simulations (the chat log reads `_felt` itself)."""
@@ -933,17 +1155,29 @@ class Brain:
 
     async def system_prompt(self, guild_id: int, journal: Journal | None = None) -> str:
         journal = journal or await self.db.journal(guild_id)
-        return reply_system_prompt(self.personality, journal.text, self.name, journal.can_speak,
-                                   await self._owner_name(guild_id), self.pronouns, self.scene_first)
+        return reply_system_prompt(
+            self.personality,
+            journal.text,
+            self.name,
+            journal.can_speak,
+            await self._owner_name(guild_id),
+            self.pronouns,
+            self.scene_first,
+        )
 
     @property
     def _system_in_first_turn(self) -> bool:
         preset = self.cfg.preset if self.cfg.llm_backend == "managed" else None
         return bool(preset and preset.system_in_first_turn)
 
-    async def compose(self, msg: Incoming, kind: str, ready: Callable[[str], Awaitable[None]] | None = None,
-                      react: Callable[[int, str], Awaitable[None]] | None = None,
-                      also: list[Incoming] | None = None) -> str:
+    async def compose(
+        self,
+        msg: Incoming,
+        kind: str,
+        ready: Callable[[str], Awaitable[None]] | None = None,
+        react: Callable[[int, str], Awaitable[None]] | None = None,
+        also: list[Incoming] | None = None,
+    ) -> str:
         """Write Whiskers' reply to a message.
 
         `ready` is awaited once with the message as soon as the model has written it; the model then
@@ -964,10 +1198,14 @@ class Brain:
                     break
                 since.insert(0, row.author_name)
         together = {m.author_name for m in also}
-        others = [name for name in self.others_here(msg.channel_id, msg.author_id, msg.created_at)
-                  if name not in together] if kind == "home" else []
-        self._read_upto[msg.channel_id] = max([r.message_id for r in rows if not r.is_self]
-                                              + [m.message_id for m in [msg, *also]])
+        others = (
+            [name for name in self.others_here(msg.channel_id, msg.author_id, msg.created_at) if name not in together]
+            if kind == "home"
+            else []
+        )
+        self._read_upto[msg.channel_id] = max(
+            [r.message_id for r in rows if not r.is_self] + [m.message_id for m in [msg, *also]]
+        )
         earlier = await self.earlier(msg.channel_id, rows)
         system = await self.system_prompt(msg.guild_id, journal)
         names = sorted({r.author_name for r in rows if not r.is_self} | {msg.author_name} | together)
@@ -975,15 +1213,20 @@ class Brain:
         prepared = self._prepared.pop(msg.channel_id, None)
         if prepared and self._still_fits(prepared, rows, system, now):
             # The notes were read ahead of time; only the newest messages and what they bring are new.
-            newest = rows[len(prepared.rows):]
+            newest = rows[len(prepared.rows) :]
             after = []
             for user_id in dict.fromkeys(r.author_id for r in newest):
                 if user_id not in prepared.people and (profile := await self.db.profile(msg.guild_id, user_id)):
                     after.append(self.person_note(profile, msg.owner_id, now))
             words = keywords(" ".join(r.content for r in newest))
-            if len(prepared.memories) < MEMORIES_IN_NOTES:  # the read-ahead notes already hold as many as a reply may carry
-                after += [self.memory_note(m, now) for m in await self.db.search_memories(msg.guild_id, words, 1)
-                          if m.id not in prepared.memories]
+            if (
+                len(prepared.memories) < MEMORIES_IN_NOTES
+            ):  # the read-ahead notes already hold as many as a reply may carry
+                after += [
+                    self.memory_note(m, now)
+                    for m in await self.db.search_memories(msg.guild_id, words, 1)
+                    if m.id not in prepared.memories
+                ]
             notes = prepared.notes
         else:
             words = keywords(" ".join([msg.content] + [r.content for r in rows[-4:] if not r.is_self]))
@@ -992,14 +1235,18 @@ class Brain:
         idea = ""
         if kind == "mischief":
             game = self.active_arc(msg.channel_id)
-            idea = game[0].opener if game and game[1] == ARC_BEATS + 1 else self.mischief_idea(
-                [r.content for r in rows if r.is_self][-10:])
+            idea = (
+                game[0].opener
+                if game and game[1] == ARC_BEATS + 1
+                else self.mischief_idea([r.content for r in rows if r.is_self][-10:])
+            )
         after.append(self.reply_note(msg, kind, journal.can_speak, others, idea, also))
         slot = await self._ready_slot(msg.channel_id, system)
 
         def finish(raw: str) -> str:
-            text = no_wagging(as_stage_directions(clean_reply(raw, self.name, names), self.pronouns["his"],
-                                                  self.pronouns["himself"]))
+            text = no_wagging(
+                as_stage_directions(clean_reply(raw, self.name, names), self.pronouns["his"], self.pronouns["himself"])
+            )
             if not journal.can_speak:
                 # A message narrated without asterisks ("Whiskers leans in and purrs.") is still an action.
                 text = cat_only(text) or narration_as_action(text, self.name)
@@ -1018,18 +1265,30 @@ class Brain:
         async def generate() -> ChatResult:
             history = rows
             while True:
-                messages = reply_messages(system, history, notes, self.name, after=after, earlier=earlier,
-                                          system_in_first_turn=self._system_in_first_turn)
+                messages = reply_messages(
+                    system,
+                    history,
+                    notes,
+                    self.name,
+                    after=after,
+                    earlier=earlier,
+                    system_in_first_turn=self._system_in_first_turn,
+                )
                 try:
                     return await self.llm.chat(
-                        messages, max_tokens=self.cfg.max_reply_tokens, temperature=self.cfg.temperature,
-                        json_schema=self.reply_schema, extra=ANTI_REPEAT, on_text=watch, slot=slot,
+                        messages,
+                        max_tokens=self.cfg.max_reply_tokens,
+                        temperature=self.cfg.temperature,
+                        json_schema=self.reply_schema,
+                        extra=ANTI_REPEAT,
+                        on_text=watch,
+                        slot=slot,
                     )
                 except LLMError as error:
                     if "context" not in str(error).lower() or len(history) <= 4:
                         raise
                     log.warning("The prompt didn't fit; trying again with less chat history.")
-                    history = history[len(history) // 2:]
+                    history = history[len(history) // 2 :]
 
         chat = asyncio.ensure_future(generate())
         text = None
@@ -1050,9 +1309,14 @@ class Brain:
                 if text is None:
                     raise
                 log.warning("The model stopped after the reply was posted: %s", error)
-                self._chat("Whiskers %s %s in #%s (%s) with: %s   [the model stopped before it finished its notes]",
-                           "makes trouble for" if kind == "mischief" else "answers", msg.author_name, msg.channel_id,
-                           kind, one_line(text))
+                self._chat(
+                    "Whiskers %s %s in #%s (%s) with: %s   [the model stopped before it finished its notes]",
+                    "makes trouble for" if kind == "mischief" else "answers",
+                    msg.author_name,
+                    msg.channel_id,
+                    kind,
+                    one_line(text),
+                )
                 return text
         finally:
             if not chat.done():
@@ -1079,10 +1343,21 @@ class Brain:
         speeds = ""
         if self.llm.prompt_tokens_per_second and self.llm.tokens_per_second:
             speeds = f" (reading {self.llm.prompt_tokens_per_second:.0f}/s, writing {self.llm.tokens_per_second:.1f}/s)"
-        log.info("Reply to %s in %s (%s%s): read %d new prompt tokens (%d cached), wrote %d%s; posted after %.1fs, "
-                 "done after %.1fs: %s", msg.author_name, msg.channel_id, kind,
-                 f", {len(since)} new messages" if len(since) > 1 else "", result.prompt_tokens, result.cached_tokens,
-                 result.tokens, speeds, (posted_at or time.monotonic()) - begun, time.monotonic() - begun, text)
+        log.info(
+            "Reply to %s in %s (%s%s): read %d new prompt tokens (%d cached), wrote %d%s; posted after %.1fs, "
+            "done after %.1fs: %s",
+            msg.author_name,
+            msg.channel_id,
+            kind,
+            f", {len(since)} new messages" if len(since) > 1 else "",
+            result.prompt_tokens,
+            result.cached_tokens,
+            result.tokens,
+            speeds,
+            (posted_at or time.monotonic()) - begun,
+            time.monotonic() - begun,
+            text,
+        )
         if scene:
             log.info("Scene in %s: %s", msg.channel_id, scene)
         if self.slot_key is not None and slot is not None and not self.llm.has_system_copy(system):
@@ -1105,23 +1380,50 @@ class Brain:
                 except Exception:  # only an emoji; the reply itself still has to be recorded
                     log.exception("Couldn't react to %s's message", msg.author_name)
         try:  # only a record; the reply is already out and still has to be saved
-            self._log_reply(msg, kind, notes + after, earlier, since, result.text, text,
-                            self._felt.get(msg.channel_id), reacted, (posted_at or time.monotonic()) - begun,
-                            time.monotonic() - begun, f"read {result.prompt_tokens} new prompt tokens "
-                            f"({result.cached_tokens} cached), wrote {result.tokens}"
-                            if result.prompt_tokens or result.cached_tokens else "",  # only llama-server reports them
-                            [m.author_name for m in also])
+            self._log_reply(
+                msg,
+                kind,
+                notes + after,
+                earlier,
+                since,
+                result.text,
+                text,
+                self._felt.get(msg.channel_id),
+                reacted,
+                (posted_at or time.monotonic()) - begun,
+                time.monotonic() - begun,
+                f"read {result.prompt_tokens} new prompt tokens ({result.cached_tokens} cached), wrote {result.tokens}"
+                if result.prompt_tokens or result.cached_tokens
+                else "",  # only llama-server reports them
+                [m.author_name for m in also],
+            )
         except Exception:
             log.exception("Couldn't write the chat log entry for %s's message", msg.author_name)
         return text
 
-    def _log_reply(self, msg: Incoming, kind: str, told: list[str], earlier: list[str], since: list[str], raw: str,
-                   posted: str, felt: tuple | None, reacted: str, posted_after: float, done_after: float,
-                   tokens: str = "", also: list[str] | None = None) -> None:
+    def _log_reply(
+        self,
+        msg: Incoming,
+        kind: str,
+        told: list[str],
+        earlier: list[str],
+        since: list[str],
+        raw: str,
+        posted: str,
+        felt: tuple | None,
+        reacted: str,
+        posted_after: float,
+        done_after: float,
+        tokens: str = "",
+        also: list[str] | None = None,
+    ) -> None:
         """One entry in the chat log for a reply: what he was told, what the model wrote and what was handed to Discord, which doesn't say whether Discord took it (a failed send is in whiskers.log). `tokens` says how much of the prompt was read again: a slow reply with thousands of new tokens lost its cache."""
         who = " and ".join([msg.author_name, *(also or [])])
-        lines = [f"Whiskers {'makes trouble for' if kind == 'mischief' else 'answers'} {who} in #{msg.channel_id} ({kind}"
-                 + (f", {len(since)} new messages" if len(since) > 1 else "") + ")"]
+        lines = [
+            f"Whiskers {'makes trouble for' if kind == 'mischief' else 'answers'} {who} in #{msg.channel_id} ({kind}"
+            + (f", {len(since)} new messages" if len(since) > 1 else "")
+            + ")"
+        ]
         if earlier:
             lines.append("  earlier scene notes: " + " | ".join(one_line(scene, 200) for scene in earlier))
         lines.append("  told before answering:")
@@ -1130,12 +1432,19 @@ class Brain:
         lines.append(f"  posted: {one_line(posted)}")
         if felt:
             feeling, about, affection, change = felt
-            lines.append(f"  feeling: {feeling}" + (f" about {about}" if about else "")
-                         + f" (affection toward {msg.author_name} now {affection:+.0f})" + (f", {change}" if change else "")
-                         + (f"; reacted {reacted}" if reacted else ""))
+            lines.append(
+                f"  feeling: {feeling}"
+                + (f" about {about}" if about else "")
+                + f" (affection toward {msg.author_name} now {affection:+.0f})"
+                + (f", {change}" if change else "")
+                + (f"; reacted {reacted}" if reacted else "")
+            )
         elif reacted:
             lines.append(f"  reacted {reacted}")
-        lines.append(f"  timing: posted after {posted_after:.1f}s, done after {done_after:.1f}s" + (f"; {tokens}" if tokens else ""))
+        lines.append(
+            f"  timing: posted after {posted_after:.1f}s, done after {done_after:.1f}s"
+            + (f"; {tokens}" if tokens else "")
+        )
         self._chat("\n".join(lines))
 
     def _chat(self, text: str, *args: object) -> None:
@@ -1170,8 +1479,9 @@ class Brain:
             if now:
                 self._now[channel_id] = (now, at)
 
-    async def _context(self, guild_id: int, channel_id: int, rows: list[StoredMessage], author_id: int,
-                       owner_id: int, words: list[str]) -> tuple[list[str], set[int], set[int]]:
+    async def _context(
+        self, guild_id: int, channel_id: int, rows: list[StoredMessage], author_id: int, owner_id: int, words: list[str]
+    ) -> tuple[list[str], set[int], set[int]]:
         """The context notes for a reply in this chat, and which people and memories they cover."""
         people = [author_id]
         for row in reversed(rows[-10:]):
@@ -1179,8 +1489,9 @@ class Brain:
                 people.append(row.author_id)
         profiles = [p for uid in people[:3] if (p := await self.db.profile(guild_id, uid))]
         memories: list[Memory] = []
-        for memory in await self.db.memories_about(guild_id, author_id, 1) + \
-                await self.db.search_memories(guild_id, words, 3):
+        for memory in await self.db.memories_about(guild_id, author_id, 1) + await self.db.search_memories(
+            guild_id, words, 3
+        ):
             if all(m.id != memory.id for m in memories):
                 memories.append(memory)
         memories = memories[:MEMORIES_IN_NOTES]
@@ -1214,22 +1525,46 @@ class Brain:
         # His mood and fixation hold for a whole part of the day, but only some replies bring up the fixation, and a game he started only shows once it has begun.
         part, local = self._part_of_day(time.time())
         wants = wants_note(guild_id, rhythm_day(local), part) if level else ""
-        fixation = fixation_note(guild_id, rhythm_day(local), part) if level and self.rng.random() < FIXATION_CHANCE else ""
+        fixation = (
+            fixation_note(guild_id, rhythm_day(local), part) if level and self.rng.random() < FIXATION_CHANCE else ""
+        )
         game = self.active_arc(channel_id)
         playing = arc_note(game[0]) if level and game and game[1] <= ARC_BEATS else ""
-        notes = self.context_notes(owner_id, profiles, memories, scene, repeating, news, quiet=quiet,
-                                   mischief=mischief, doing=doing, opening=opening, left=left, wants=wants,
-                                   game=playing, fixation=fixation, belongings=belongings, sound=sound)
+        notes = self.context_notes(
+            owner_id,
+            profiles,
+            memories,
+            scene,
+            repeating,
+            news,
+            quiet=quiet,
+            mischief=mischief,
+            doing=doing,
+            opening=opening,
+            left=left,
+            wants=wants,
+            game=playing,
+            fixation=fixation,
+            belongings=belongings,
+            sound=sound,
+        )
         return notes, {p.user_id for p in profiles}, {m.id for m in memories}
 
     def _still_fits(self, prepared: Prepared, rows: list[StoredMessage], system: str, now: float) -> bool:
         """True if a reply can start exactly like the prompt that was read ahead of time."""
         count = len(prepared.rows)
-        if any(note.startswith("A game you started") for note in prepared.notes) and self.active_arc(rows[0].channel_id) is None:
+        if (
+            any(note.startswith("A game you started") for note in prepared.notes)
+            and self.active_arc(rows[0].channel_id) is None
+        ):
             return False  # the game ran out of time since the notes were read
-        return (prepared.system == system and [r.id for r in rows[:count]] == prepared.rows
-                and len(rows) > count and not any(r.is_self for r in rows[count:])
-                and prepared.part_of_day == self._part_of_day(now)[0])
+        return (
+            prepared.system == system
+            and [r.id for r in rows[:count]] == prepared.rows
+            and len(rows) > count
+            and not any(r.is_self for r in rows[count:])
+            and prepared.part_of_day == self._part_of_day(now)[0]
+        )
 
     async def prepare_next(self, msg: Incoming) -> None:
         """Read the start of this channel's next reply into the model's cache while people are still typing.
@@ -1248,18 +1583,27 @@ class Brain:
             rows = self.as_cat(rows)
         system = await self.system_prompt(msg.guild_id, journal)
         words = keywords(" ".join(r.content for r in rows[-5:] if not r.is_self))
-        notes, people, memories = await self._context(msg.guild_id, msg.channel_id, rows, msg.author_id,
-                                                      msg.owner_id, words)
+        notes, people, memories = await self._context(
+            msg.guild_id, msg.channel_id, rows, msg.author_id, msg.owner_id, words
+        )
         slot = await self._ready_slot(msg.channel_id, system)
         earlier = await self.earlier(msg.channel_id, rows)
-        result = await self.llm.chat(prefill_messages(system, rows, notes, self.name, self._system_in_first_turn,
-                                                      earlier),
-                                     max_tokens=1, temperature=0.0, slot=slot)
+        result = await self.llm.chat(
+            prefill_messages(system, rows, notes, self.name, self._system_in_first_turn, earlier),
+            max_tokens=1,
+            temperature=0.0,
+            slot=slot,
+        )
         self.llm.remember_prefix(slot, system)
-        self._prepared[msg.channel_id] = Prepared(notes, people, memories, [r.id for r in rows], system,
-                                                  self._part_of_day(time.time())[0])
-        log.info("Got the next reply in %s ready (read %d prompt tokens in %.1fs).", msg.channel_id,
-                  result.prompt_tokens, result.seconds)
+        self._prepared[msg.channel_id] = Prepared(
+            notes, people, memories, [r.id for r in rows], system, self._part_of_day(time.time())[0]
+        )
+        log.info(
+            "Got the next reply in %s ready (read %d prompt tokens in %.1fs).",
+            msg.channel_id,
+            result.prompt_tokens,
+            result.seconds,
+        )
 
     async def feel(self, msg: Incoming, feeling: str, about: str) -> str | None:
         """Remember how what someone just did made Whiskers feel, and let it add up.
@@ -1302,8 +1646,13 @@ class Brain:
             else:
                 feelings.append(Feeling(about, feeling, time.time()))
         chosen, change = profile.chosen, None
-        if (not chosen and msg.author_id != msg.owner_id and affection >= CHOOSE_AT
-                and profile.chats >= CHOOSE_MIN_CHATS and len(await self.db.chosen_people(msg.guild_id)) < MAX_CHOSEN):
+        if (
+            not chosen
+            and msg.author_id != msg.owner_id
+            and affection >= CHOOSE_AT
+            and profile.chats >= CHOOSE_MIN_CHATS
+            and len(await self.db.chosen_people(msg.guild_id)) < MAX_CHOSEN
+        ):
             chosen, change = True, "chosen"
             self._news[key] = f"You've just decided that {profile.name} is one of your people now, next to your human."
             log.info("Whiskers chose %s as one of its people in guild %s.", profile.name, msg.guild_id)
@@ -1369,8 +1718,12 @@ class Brain:
         result = await self.llm.chat(messages, max_tokens=1, temperature=0.0, slot=slot)
         self.llm.remember_prefix(slot, system)
         await self.llm.save_system(slot, system)  # for the other slots
-        log.info("Conversation slot %d is warmed up (read %d prompt tokens in %.0fs).", slot, result.prompt_tokens,
-                 result.seconds)
+        log.info(
+            "Conversation slot %d is warmed up (read %d prompt tokens in %.0fs).",
+            slot,
+            result.prompt_tokens,
+            result.seconds,
+        )
 
     async def summarize(self, rows: list[StoredMessage]) -> str | None:
         """Turn a chunk of chat into a memory and facts about people. Returns the memory, if one was written."""
@@ -1381,8 +1734,11 @@ class Brain:
         try:
             self.llm.forget_prefix(slot)
             result = await self.llm.chat(
-                summary_messages(self.name, transcript(rows, self.name), self.pronouns, known, owned), max_tokens=400,
-                temperature=0.3, json_schema=SUMMARY_SCHEMA, slot=slot,
+                summary_messages(self.name, transcript(rows, self.name), self.pronouns, known, owned),
+                max_tokens=400,
+                temperature=0.3,
+                json_schema=SUMMARY_SCHEMA,
+                slot=slot,
             )
         except LLMError as error:
             if transient_cause(error) is not None:
@@ -1405,13 +1761,20 @@ class Brain:
             await self.db.add_memory(guild_id, channel_id, summary, involved, rows[-1].created_at)
 
         facts = data.get("facts") if isinstance(data.get("facts"), list) else []
-        said = "; ".join(f"{i.get('person')}: {i.get('fact')}" for i in facts[:10]
-                         if isinstance(i, dict) and i.get("person") and i.get("fact"))
+        said = "; ".join(
+            f"{i.get('person')}: {i.get('fact')}"
+            for i in facts[:10]
+            if isinstance(i, dict) and i.get("person") and i.get("fact")
+        )
         kept = await self._keep_gifts(guild_id, data.get("gifts"), people, rows[-1].created_at)
-        self._chat("#%s Whiskers writes a memory of the last %d messages: %s%s%s", channel_id, len(rows),
-                   one_line(summary) if len(summary) >= 12 else "(nothing worth remembering)",
-                   " | facts: " + one_line(said, 400) if said else "",
-                   " | keeps: " + one_line("; ".join(kept), 300) if kept else "")
+        self._chat(
+            "#%s Whiskers writes a memory of the last %d messages: %s%s%s",
+            channel_id,
+            len(rows),
+            one_line(summary) if len(summary) >= 12 else "(nothing worth remembering)",
+            " | facts: " + one_line(said, 400) if said else "",
+            " | keeps: " + one_line("; ".join(kept), 300) if kept else "",
+        )
         for item in facts[:10]:
             if not isinstance(item, dict):
                 continue
@@ -1430,14 +1793,19 @@ class Brain:
         if not person:
             return None
         return people.get(person) or next(
-            (uid for name, uid in people.items() if name.startswith(person) or person.startswith(name)), None,
+            (uid for name, uid in people.items() if name.startswith(person) or person.startswith(name)),
+            None,
         )
 
-    async def _keep_gifts(self, guild_id: int, gifts: object, people: dict[str, int], at: float,
-                          limit: int = 5) -> list[str]:
+    async def _keep_gifts(
+        self, guild_id: int, gifts: object, people: dict[str, int], at: float, limit: int = 5
+    ) -> list[str]:
         """Add what the model found people gave Whiskers to his things, at most `limit` of them. Returns what was added, as kept ("thing (from name)"). The giver is kept only when they're someone in the chat, so forgetting a person takes their gifts with them."""
-        valid = [g for g in (gifts if isinstance(gifts, list) else [])
-                 if isinstance(g, dict) and isinstance(g.get("item"), str) and g["item"].strip()]
+        valid = [
+            g
+            for g in (gifts if isinstance(gifts, list) else [])
+            if isinstance(g, dict) and isinstance(g.get("item"), str) and g["item"].strip()
+        ]
         kept: list[str] = []
         for gift in valid[:limit]:
             profile = await self.db.profile(guild_id, self._who(gift.get("person"), people) or 0)
@@ -1450,8 +1818,9 @@ class Brain:
 
     async def find_old_gifts(self, guild_id: int) -> list[str]:
         """Read his memories once for the gifts people gave him before he kept a list of his things, so the cat tree he got last week isn't lost. Of his OLD_GIFTS_READ newest memories, the OLD_GIFTS_SHOWN newest that mention giving are shown to the model; with none, no model call is made. An error or an answer that can't be read is tried again later, as memories are, and after three the server counts as checked so the chores move on. Returns what was added."""
-        memories = [m for m in await self.db.recent_memories(guild_id, OLD_GIFTS_READ)
-                    if GIFT_WORDS.search(m.content)][-OLD_GIFTS_SHOWN:]
+        memories = [m for m in await self.db.recent_memories(guild_id, OLD_GIFTS_READ) if GIFT_WORDS.search(m.content)][
+            -OLD_GIFTS_SHOWN:
+        ]
         kept: list[str] = []
         if memories:
             people = {p.name.lower(): p.user_id for p in await self.db.people(guild_id, 50)}
@@ -1460,8 +1829,13 @@ class Brain:
             owned = [b.item for b in await self.db.belongings(guild_id, BELONGINGS_KEPT)]
             key = ("gifts", guild_id)
             try:
-                result = await self.llm.chat(old_gifts_messages(self.name, [m.content for m in memories], owned),
-                                             max_tokens=600, temperature=0.2, json_schema=OLD_GIFTS_SCHEMA, slot=slot)
+                result = await self.llm.chat(
+                    old_gifts_messages(self.name, [m.content for m in memories], owned),
+                    max_tokens=600,
+                    temperature=0.2,
+                    json_schema=OLD_GIFTS_SCHEMA,
+                    slot=slot,
+                )
                 data = parse_json(result.text)
                 if not isinstance(data, dict):
                     raise LLMError(f"the gifts answer couldn't be read: {result.text[:200]!r}")
@@ -1475,10 +1849,14 @@ class Brain:
                 await self.db.mark_gifts_checked(guild_id)
                 return []
             # Dated by the oldest of these memories, so anything given since comes before them in his notes.
-            kept = await self._keep_gifts(guild_id, data.get("gifts"), people, memories[0].created_at,
-                                          limit=BELONGINGS_KEPT)
-            self._chat("Whiskers looks through %d old memories for gifts: %s", len(memories),
-                       one_line("; ".join(kept), 400) if kept else "(nothing new)")
+            kept = await self._keep_gifts(
+                guild_id, data.get("gifts"), people, memories[0].created_at, limit=BELONGINGS_KEPT
+            )
+            self._chat(
+                "Whiskers looks through %d old memories for gifts: %s",
+                len(memories),
+                one_line("; ".join(kept), 400) if kept else "(nothing new)",
+            )
         await self.db.mark_gifts_checked(guild_id)
         return kept
 
@@ -1489,7 +1867,9 @@ class Brain:
         """
         journal = await self.db.journal(guild_id)
         may_learn = (
-            not journal.can_speak and journal.reflections >= SPEECH_MIN_REFLECTIONS and journal.born_at > 0
+            not journal.can_speak
+            and journal.reflections >= SPEECH_MIN_REFLECTIONS
+            and journal.born_at > 0
             and time.time() - journal.born_at >= self.cfg.speech_after_days * 86400
         )
         memories = [m.content for m in await self.db.recent_memories(guild_id, 8)]
@@ -1501,10 +1881,22 @@ class Brain:
         slot = self.llm.slot_for(CHORES)
         self.llm.forget_prefix(slot)
         result = await self.llm.chat(
-            reflection_messages(self.name, self.personality, journal.text, memories, transcript(rows, self.name, 4000),
-                                can_speak=journal.can_speak, may_learn=may_learn,
-                                owner=await self._owner_name(guild_id), pronouns=self.pronouns, people=people),
-            max_tokens=500, temperature=0.7, json_schema=reflection_schema(may_learn), slot=slot,
+            reflection_messages(
+                self.name,
+                self.personality,
+                journal.text,
+                memories,
+                transcript(rows, self.name, 4000),
+                can_speak=journal.can_speak,
+                may_learn=may_learn,
+                owner=await self._owner_name(guild_id),
+                pronouns=self.pronouns,
+                people=people,
+            ),
+            max_tokens=500,
+            temperature=0.7,
+            json_schema=reflection_schema(may_learn),
+            slot=slot,
         )
         data = parse_json(result.text)
         if data and isinstance(data.get("journal"), list):

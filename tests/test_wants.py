@@ -1,4 +1,5 @@
 """Whiskers' own wants and games."""
+
 import asyncio
 import json
 import time
@@ -49,6 +50,7 @@ def test_only_some_replies_bring_up_the_fixation_and_it_comes_last(cfg, tmp_path
 
 def _day_and_part(brain):
     from whiskers.moods import rhythm_day
+
     part, local = brain._part_of_day(time.time())
     return rhythm_day(local), part
 
@@ -133,6 +135,7 @@ def test_the_night_keeps_one_mood_across_midnight():
     from datetime import datetime
 
     from whiskers.moods import rhythm_day
+
     before, after = datetime(2026, 11, 15, 23, 30), datetime(2026, 11, 16, 0, 30)
     assert rhythm_day(before) == rhythm_day(after) == rhythm_day(datetime(2026, 11, 16, 4, 59))
     assert rhythm_day(datetime(2026, 11, 16, 5, 0)) != rhythm_day(before)  # the morning is a new day's
@@ -147,8 +150,14 @@ def test_prepared_notes_with_a_game_that_has_since_ended_are_not_reused(cfg, tmp
         msg = incoming("hi", author=8, message_id=700, owner_id=8)
         await brain.observe(msg, GuildSettings(), 0, home=True)
         rows = await brain.db.recent_messages(10, 5)
-        prepared = Prepared(["A game you started and are still caught up in: x."], set(), set(), [], "s",
-                            brain._part_of_day(time.time())[0])
+        prepared = Prepared(
+            ["A game you started and are still caught up in: x."],
+            set(),
+            set(),
+            [],
+            "s",
+            brain._part_of_day(time.time())[0],
+        )
         prepared.system = ""
         assert not brain._still_fits(prepared, rows, "", time.time())  # no game is active any more
         await brain.db.close()

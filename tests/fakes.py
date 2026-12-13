@@ -1,4 +1,5 @@
 """A scripted model for tests, with the real client's slot bookkeeping."""
+
 import asyncio
 
 from whiskers.engine import Engine

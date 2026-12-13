@@ -1,4 +1,5 @@
 """His things: gifts people give Whiskers to keep, so a cat tree isn't forgotten once nobody says "tree"."""
+
 import asyncio
 import json
 
@@ -16,9 +17,18 @@ def test_the_same_thing_written_twice_is_one_thing():
     assert not same_item("feather wand", "fish toy")
     assert not same_item("big fluffy bed", "fluffy mouse")
     # Whole words, and a word that tells two things apart keeps them apart (found in review).
-    for a, b in (("a bow", "a bowl"), ("a cap", "a cape"), ("a fan", "a fancy collar"), ("a mat", "a heated mattress"),
-                 ("a box", "a toybox"), ("a red ball", "a blue ball"), ("a feather toy", "a squeaky toy"),
-                 ("a collar with a bell", "a ball with a bell"), ("toy mouse", "robotic mouse"), ("the", "a")):
+    for a, b in (
+        ("a bow", "a bowl"),
+        ("a cap", "a cape"),
+        ("a fan", "a fancy collar"),
+        ("a mat", "a heated mattress"),
+        ("a box", "a toybox"),
+        ("a red ball", "a blue ball"),
+        ("a feather toy", "a squeaky toy"),
+        ("a collar with a bell", "a ball with a bell"),
+        ("toy mouse", "robotic mouse"),
+        ("the", "a"),
+    ):
         assert not same_item(a, b), (a, b)
 
 
@@ -69,16 +79,27 @@ def test_the_memory_writer_lists_gifts_and_is_told_what_he_has():
 
 def test_a_gift_in_the_chat_becomes_one_of_his_things_and_is_in_every_reply(cfg, tmp_path):
     async def go():
-        memory = {"summary": "user7 gave Whiskers a big cat tree, and Whiskers claimed the top house.", "facts": [],
-                  "gifts": [{"person": "user7", "item": "a big cat tree with little houses"},
-                            {"person": "Someone Else", "item": "a red collar"}, {"person": "user7", "item": ""}]}
+        memory = {
+            "summary": "user7 gave Whiskers a big cat tree, and Whiskers claimed the top house.",
+            "facts": [],
+            "gifts": [
+                {"person": "user7", "item": "a big cat tree with little houses"},
+                {"person": "Someone Else", "item": "a red collar"},
+                {"person": "user7", "item": ""},
+            ],
+        }
         brain = brain_with(cfg, tmp_path, json.dumps(memory))
         await brain.db.connect()
         for i in range(3):
-            await brain.observe(incoming(f"*sets up the cat tree {i}*", author=7, message_id=600 + i), GuildSettings(), 0)
+            await brain.observe(
+                incoming(f"*sets up the cat tree {i}*", author=7, message_id=600 + i), GuildSettings(), 0
+            )
         await brain.summarize(await brain.db.recent_messages(10, 10))
         things = await brain.db.belongings(1)
-        assert [(b.item, b.giver_name) for b in things] == [("a red collar", ""), ("a big cat tree with little houses", "user7")]
+        assert [(b.item, b.giver_name) for b in things] == [
+            ("a red collar", ""),
+            ("a big cat tree with little houses", "user7"),
+        ]
         assert brain.llm.calls[-1][1]["json_schema"]["required"] == ["summary", "facts", "gifts"]
 
         # A reply about something else entirely still knows the tree is his.
@@ -116,13 +137,18 @@ def test_old_memories_are_read_for_gifts_once(cfg, tmp_path):
     asyncio.run(go())
 
 
-
 def test_a_long_description_is_cut_at_a_word(tmp_path):
     async def go():
         db = Database(tmp_path / "t.db")
         await db.connect()
-        await db.add_belonging(1, "a large tree cat house with multiple little houses on various branches, the whole "
-                                  "thing a giant scratching post", 7, "Brandon", 100.0)
+        await db.add_belonging(
+            1,
+            "a large tree cat house with multiple little houses on various branches, the whole "
+            "thing a giant scratching post",
+            7,
+            "Brandon",
+            100.0,
+        )
         item = (await db.belongings(1))[0].item
         assert len(item) <= 60 and item == "a large tree cat house with multiple little houses on"
         await db.close()
@@ -165,15 +191,28 @@ def test_what_the_model_says_was_given_is_checked_before_it_is_kept(cfg, tmp_pat
         people = {"brandon": 7, "general kenobi": 8}
         assert brain._who("", people) is None and brain._who(None, people) is None  # nobody, not the first person
         assert brain._who("Kenobi", people) is None and brain._who("General", people) == 8
-        gifts = [None, 5, {"item": ["yarn"]}, {"item": "   "}, {"person": "", "item": "a ribbon"},
-                 {"person": "Brandon", "item": "a large tree cat house with multiple little houses on various branches"},
-                 {"person": "Brandon", "item": "a bell"}, {"person": "Brandon", "item": "a cardboard box"},
-                 {"person": "Brandon", "item": "a sock"}, {"person": "Brandon", "item": "a cork"},
-                 {"person": "Brandon", "item": "a straw"}]
+        gifts = [
+            None,
+            5,
+            {"item": ["yarn"]},
+            {"item": "   "},
+            {"person": "", "item": "a ribbon"},
+            {"person": "Brandon", "item": "a large tree cat house with multiple little houses on various branches"},
+            {"person": "Brandon", "item": "a bell"},
+            {"person": "Brandon", "item": "a cardboard box"},
+            {"person": "Brandon", "item": "a sock"},
+            {"person": "Brandon", "item": "a cork"},
+            {"person": "Brandon", "item": "a straw"},
+        ]
         kept = await brain._keep_gifts(1, gifts, people, 100.0)
         # Bad entries don't use up the five; the giverless ribbon keeps no name; the long one is shown as kept (cut).
-        assert kept == ["a ribbon", "a large tree cat house with multiple little houses on (from Brandon)",
-                        "a bell (from Brandon)", "a cardboard box (from Brandon)", "a sock (from Brandon)"]
+        assert kept == [
+            "a ribbon",
+            "a large tree cat house with multiple little houses on (from Brandon)",
+            "a bell (from Brandon)",
+            "a cardboard box (from Brandon)",
+            "a sock (from Brandon)",
+        ]
         assert await brain._keep_gifts(1, "a bow", people, 100.0) == []
         await brain.db.close()
 
@@ -264,11 +303,22 @@ def test_an_old_gift_answer_that_cant_be_read_is_tried_again(cfg, tmp_path):
 def test_the_old_gift_search_finds_common_ways_of_saying_it():
     from whiskers.brain import GIFT_WORDS
 
-    for text in ("Alice got Whiskers a new bed.", "Bob handed Whiskers a feather wand.", "Carol made Whiskers a castle.",
-                 "Bob set up a scratching post for Whiskers.", "Whiskers got a new collar from Dan.",
-                 "Angel gave him a fish toy.", "Brandon bought a cat tree.", "Whiskers received a ribbon."):
+    for text in (
+        "Alice got Whiskers a new bed.",
+        "Bob handed Whiskers a feather wand.",
+        "Carol made Whiskers a castle.",
+        "Bob set up a scratching post for Whiskers.",
+        "Whiskers got a new collar from Dan.",
+        "Angel gave him a fish toy.",
+        "Brandon bought a cat tree.",
+        "Whiskers received a ribbon.",
+    ):
         assert GIFT_WORDS.search(text), text
-    for text in ("Whiskers was present when Bob left.", "Whiskers wouldn't give up the sunny spot.", "Whiskers napped."):
+    for text in (
+        "Whiskers was present when Bob left.",
+        "Whiskers wouldn't give up the sunny spot.",
+        "Whiskers napped.",
+    ):
         assert not GIFT_WORDS.search(text), text
 
 

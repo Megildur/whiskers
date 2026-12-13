@@ -11,6 +11,7 @@ The step format is described in simulate.py. "reply" lines reply to Whiskers' la
 in a long roleplay; "chime" lines aren't meant for him, but he answers them, as in a home channel; and
 "quiet" steps are lulls where nobody says anything and Whiskers starts some mischief himself.
 """
+
 from __future__ import annotations
 
 PACKS: dict[str, dict[str, list[tuple[str, ...]]]] = {

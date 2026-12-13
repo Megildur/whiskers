@@ -19,11 +19,20 @@ def make_brain(cfg, rng=None):
 
 
 def incoming(content="hello", author=1, channel=10, **kwargs):
-    return Incoming(message_id=kwargs.pop("message_id", 500), guild_id=1, channel_id=channel, author_id=author,
-                    author_name=f"user{author}", content=content, created_at=1000.0, **kwargs)
+    return Incoming(
+        message_id=kwargs.pop("message_id", 500),
+        guild_id=1,
+        channel_id=channel,
+        author_id=author,
+        author_name=f"user{author}",
+        content=content,
+        created_at=1000.0,
+        **kwargs,
+    )
 
 
 # ---- channel rules ----
+
 
 def test_allowlist_mode_needs_an_allow_rule():
     settings = GuildSettings(mode="allowlist")
@@ -49,6 +58,7 @@ def test_chattiness_override_falls_back_to_server_default():
 
 
 # ---- deciding ----
+
 
 def test_mentions_replies_and_name_are_direct(cfg):
     brain = make_brain(cfg)
@@ -79,8 +89,10 @@ def test_someone_who_called_the_cat_gets_one_follow_up_not_a_chain(cfg):
     brain._last_spoke[10] = 1080.0  # he answered that too
     assert brain.decide(incoming("lol"), GuildSettings(reactions=False), 5, now=1100.0).reply is None  # no chain
     brain._follow_up[(10, 1)] = 1100.0
-    assert brain.decide(incoming("lol", replies_to_other=True), GuildSettings(reactions=False), 5,
-                        now=1120.0).reply is None  # talking to someone else now
+    assert (
+        brain.decide(incoming("lol", replies_to_other=True), GuildSettings(reactions=False), 5, now=1120.0).reply
+        is None
+    )  # talking to someone else now
 
 
 def test_cat_does_not_take_over_a_roaming_channel(cfg):
@@ -106,10 +118,15 @@ def test_reactions_fit_the_message_and_can_be_turned_off(cfg):
     brain = make_brain(cfg, rng=random.Random(1))
 
     def reactions(text, **kwargs):
-        return {brain.decide(incoming(text, channel=100 + i, **kwargs), GuildSettings(), 0, now=1000.0).reaction
-                for i in range(300)} - {None}
+        return {
+            brain.decide(incoming(text, channel=100 + i, **kwargs), GuildSettings(), 0, now=1000.0).reaction
+            for i in range(300)
+        } - {None}
 
-    assert reactions("who wants treats") <= {"🐟", "😋", "👀", "🐾", "😺"} and reactions("who wants treats") & {"🐟", "😋"}
+    assert reactions("who wants treats") <= {"🐟", "😋", "👀", "🐾", "😺"} and reactions("who wants treats") & {
+        "🐟",
+        "😋",
+    }
     assert "😹" in reactions("LMAOOO 💀")
     assert "🎉" in reactions("I GOT THE JOB!!!")
     assert "😿" in reactions("i had a really bad day")
@@ -161,8 +178,16 @@ def test_at_home_only_a_message_plainly_for_someone_else_gets_no_reply(cfg):
 
     brain._room[10] = {3: ("General Kenobi", 990.0), 2: ("user2", 995.0)}  # several people around
     # Said to the room, with others here: these were skipped as "between people" and were mostly for him.
-    for text in ("hi", "Play with him🥲", "Judas", "Why would you do that 😭🙏", "All of this toy action", "eh maybe",
-                 "lol milo is spoiling him", "LMAO 😭"):
+    for text in (
+        "hi",
+        "Play with him🥲",
+        "Judas",
+        "Why would you do that 😭🙏",
+        "All of this toy action",
+        "eh maybe",
+        "lol milo is spoiling him",
+        "LMAO 😭",
+    ):
         assert home(text) == "home", text
     assert home("Cat do tail thumping", replies_to_other=True) is None  # a Discord reply to someone else
     assert home("youre terrible bruh", mentions_other=True) is None  # @someone else
@@ -178,13 +203,28 @@ def test_people_waiting_in_one_channel_are_answered_together(cfg, tmp_path):
     from contextlib import asynccontextmanager
 
     async def go():
-        brain = brain_with(cfg, tmp_path, json.dumps({"reply": "*headbutts Angel, then pounces on Milo's shoelace*",
-                                                      "scene": "s", "feeling": "liked", "about": "petting"}))
+        brain = brain_with(
+            cfg,
+            tmp_path,
+            json.dumps(
+                {
+                    "reply": "*headbutts Angel, then pounces on Milo's shoelace*",
+                    "scene": "s",
+                    "feeling": "liked",
+                    "about": "petting",
+                }
+            ),
+        )
         brain.user_id = 99
         await brain.db.connect()
         jobs = []
-        for author, text, mid in ((2, "*pets him*", 700), (3, "hi whiskers", 701), (4, "*dangles a shoelace*", 702),
-                                  (5, "*waves*", 703), (6, "elsewhere", 704)):
+        for author, text, mid in (
+            (2, "*pets him*", 700),
+            (3, "hi whiskers", 701),
+            (4, "*dangles a shoelace*", 702),
+            (5, "*waves*", 703),
+            (6, "elsewhere", 704),
+        ):
             msg = incoming(text, author=author, message_id=mid, channel=11 if author == 6 else 10)
             jobs.append(brain.submit((await brain.observe(msg, GuildSettings(), 0, home=True)).reply, msg))
         posted = []
@@ -204,8 +244,11 @@ def test_people_waiting_in_one_channel_are_answered_together(cfg, tmp_path):
         assert jobs[1].cancelled and jobs[2].cancelled and not jobs[3].cancelled and not jobs[4].cancelled
         assert await brain.respond(jobs[1], typing, deliver) is None and len(posted) == 1  # already answered
         assert brain.already_answered(jobs[2])
-        assert len(brain._jobs) == 2  # user5 and the other channel: the two answered together hold no place in the queue
+        assert (
+            len(brain._jobs) == 2
+        )  # user5 and the other channel: the two answered together hold no place in the queue
         import dataclasses
+
         brain.cfg = dataclasses.replace(brain.cfg, max_queue=3)
         brain.scheduler._waiting = 4  # jobs answered together still wait for a turn, only to see they're done
         assert not brain.too_busy("home", incoming("*waves*", author=7, message_id=720))
@@ -234,8 +277,13 @@ def test_posting_a_reply_marks_him_as_the_last_to_speak_before_it_is_recorded(cf
     from contextlib import asynccontextmanager
 
     async def go():
-        brain = brain_with(cfg, tmp_path, json.dumps({"reply": "*purrs*", "scene": "s", "feeling": "liked",
-                                                      "about": "petting", "now": "on the couch"}))
+        brain = brain_with(
+            cfg,
+            tmp_path,
+            json.dumps(
+                {"reply": "*purrs*", "scene": "s", "feeling": "liked", "about": "petting", "now": "on the couch"}
+            ),
+        )
         brain.user_id = 99
         await brain.db.connect()
 
@@ -261,6 +309,7 @@ def test_posting_a_reply_marks_him_as_the_last_to_speak_before_it_is_recorded(cf
 
 
 # ---- queueing ----
+
 
 def test_messages_from_someone_already_waiting_are_merged(cfg):
     brain = make_brain(cfg)
@@ -294,6 +343,7 @@ def test_queued_reply_is_skipped_if_whiskers_already_answered_that_person(cfg):
 
 # ---- context window ----
 
+
 def rows(ids, gap_after=None):
     out = []
     t = 0.0
@@ -322,18 +372,23 @@ def test_notes_describe_people_memories_and_what_to_do(cfg):
 
     brain = make_brain(cfg)
     notes = brain.context_notes(
-        0, [Profile(1, "Alice", ["works night shifts"], chats=30)],
-        [Memory(1, "Alice gave Whiskers a laser pointer.", 0.0)], now=3 * 86400.0,
+        0,
+        [Profile(1, "Alice", ["works night shifts"], chats=30)],
+        [Memory(1, "Alice gave Whiskers a laser pointer.", 0.0)],
+        now=3 * 86400.0,
     )
     assert notes[0] == "It's Sunday night."
     assert "Alice: a good friend you trust. works night shifts." in notes
     assert notes[2] == "You remember (3 days ago): Alice gave Whiskers a laser pointer."
     assert brain.reply_note(incoming("whiskers"), "direct").startswith(
-        'user1 just said or did: "whiskers". React as a cat would, with actions and cat sounds but no human words')
+        'user1 just said or did: "whiskers". React as a cat would, with actions and cat sounds but no human words'
+    )
     assert brain.reply_note(incoming("whiskers"), "direct", can_speak=True).startswith(
-        'user1 just said or did: "whiskers". Answer them as Whiskers')
+        'user1 just said or did: "whiskers". Answer them as Whiskers'
+    )
     assert brain.reply_note(incoming("LMAO 💀", replies_to_me=True), "direct").startswith(
-        'user1 replied to your message: "LMAO 💀". React as a cat would')
+        'user1 replied to your message: "LMAO 💀". React as a cat would'
+    )
 
 
 def test_whiskers_adores_its_human_and_warms_up_to_others(cfg):
@@ -358,17 +413,29 @@ def test_how_whiskers_treats_people_follows_how_they_treated_it(cfg):
     assert relationship(3, is_owner=True, affection=-50).startswith("your human")
 
     brain = make_brain(cfg)
-    rough = Profile(2, "Tearyu", chats=3, affection=-20,
-                    feelings=[Feeling("a treat", "liked", 0.0), Feeling("tail pulling", "hated", 86400.0 - 600)])
+    rough = Profile(
+        2,
+        "Tearyu",
+        chats=3,
+        affection=-20,
+        feelings=[Feeling("a treat", "liked", 0.0), Feeling("tail pulling", "hated", 86400.0 - 600)],
+    )
     notes = brain.context_notes(0, [rough], [], news=["Tearyu did something"], now=86400.0)
     line = next(n for n in notes if n.startswith("Tearyu:"))
     assert "you don't trust them" in line
-    assert line.endswith("You love a treat with them. You don't like tail pulling. "
-                         "You're still sore about the tail pulling (10 minutes ago).")
+    assert line.endswith(
+        "You love a treat with them. You don't like tail pulling. "
+        "You're still sore about the tail pulling (10 minutes ago)."
+    )
     later = brain.person_note(rough, 0, 86400.0 * 2)
     assert "still sore" not in later and "You don't like tail pulling." in later  # the sulk passes, the dislike stays
-    friend = Profile(3, "Kenobi", chats=30, affection=40,
-                     feelings=[Feeling("laser pointer", "loved", 0.0, 6), Feeling("bath", "disliked", 10.0)])
+    friend = Profile(
+        3,
+        "Kenobi",
+        chats=30,
+        affection=40,
+        feelings=[Feeling("laser pointer", "loved", 0.0, 6), Feeling("bath", "disliked", 10.0)],
+    )
     line = brain.person_note(friend, 0, 86400.0)
     assert "You love laser pointer with them. You don't like bath." in line and "sore" not in line
     assert "Tearyu did something" in notes
@@ -389,6 +456,7 @@ def test_people_whiskers_likes_get_more_chime_ins(cfg):
 
 # ---- speaking: just a cat until the server teaches it ----
 
+
 class FakeLLM(ScriptedLLM):
     def __init__(self, reply):
         super().__init__()
@@ -403,8 +471,7 @@ class FakeLLM(ScriptedLLM):
 def brain_with(cfg, tmp_path, reply):
     from whiskers.db import Database
 
-    return Brain(cfg, db=Database(tmp_path / "brain.db"), llm=FakeLLM(reply), scheduler=Scheduler(),
-                 rng=SilentRandom())
+    return Brain(cfg, db=Database(tmp_path / "brain.db"), llm=FakeLLM(reply), scheduler=Scheduler(), rng=SilentRandom())
 
 
 def test_a_cat_that_cant_talk_has_its_words_removed(cfg, tmp_path):
@@ -439,8 +506,9 @@ def test_learning_to_talk_needs_time_and_reflections(cfg, tmp_path):
     import json
 
     async def go():
-        reply = json.dumps({"journal": ["I'm Whiskers.", "Brandon taught me to share thoughts."],
-                            "learned_to_communicate": True})
+        reply = json.dumps(
+            {"journal": ["I'm Whiskers.", "Brandon taught me to share thoughts."], "learned_to_communicate": True}
+        )
         brain = brain_with(dataclasses.replace(cfg, speech_after_days=7), tmp_path, reply)
         await brain.db.connect()
         await brain.db.count_cat_message(1)
@@ -492,7 +560,9 @@ def test_a_cat_that_says_the_same_sound_every_time_is_told_to_vary_it(cfg, tmp_p
 
     async def go():
         longer = dataclasses.replace(cfg, history_messages=20)
-        brain = brain_with(longer, tmp_path, json.dumps({"scene": "Brandon is around", "reply": "*pounces on a sock* MRRP!"}))
+        brain = brain_with(
+            longer, tmp_path, json.dumps({"scene": "Brandon is around", "reply": "*pounces on a sock* MRRP!"})
+        )
         await brain.db.connect()
         for i in range(4):
             msg = incoming(f"*does thing {i}*", author=8, message_id=700 + i * 10, mentions_me=True, owner_id=8)
@@ -512,8 +582,12 @@ def test_the_scene_carries_over_and_repetition_is_pointed_out(cfg, tmp_path):
     import json
 
     async def go():
-        reply = json.dumps({"scene": "Brandon gave me catnip and I'm going wild",
-                            "reply": "*rolls in the catnip, purrs and nuzzles the bag*"})
+        reply = json.dumps(
+            {
+                "scene": "Brandon gave me catnip and I'm going wild",
+                "reply": "*rolls in the catnip, purrs and nuzzles the bag*",
+            }
+        )
         brain = brain_with(cfg, tmp_path, reply)
         await brain.db.connect()
         for i, text in enumerate(["*gives catnip*", "good kitty", "*pets*", "*scratches your chin*"]):
@@ -549,7 +623,11 @@ def test_feelings_add_up_until_whiskers_chooses_someone_and_hurt_undoes_it(cfg, 
         assert brain.last_feeling(10) == ("loved", "salmon", 55.0, None)
         await brain.compose(msg, "direct")  # the same thing again adds up in one memory of it
         angel = await brain.db.profile(1, 5)
-        assert (angel.affection, angel.chosen, [(f.about, f.score) for f in angel.feelings]) == (60.0, True, [("salmon", 4)])
+        assert (angel.affection, angel.chosen, [(f.about, f.score) for f in angel.feelings]) == (
+            60.0,
+            True,
+            [("salmon", 4)],
+        )
         assert brain.last_feeling(10)[3] == "chosen"
 
         brain.llm.reply = json.dumps({"scene": "x", "feeling": "neutral", "about": "", "reply": "*naps*"})
@@ -561,7 +639,9 @@ def test_feelings_add_up_until_whiskers_chooses_someone_and_hurt_undoes_it(cfg, 
         assert "user5: one of your chosen people" in last_turn
         assert (await brain.db.profile(1, 5)).affection == 60.0  # neutral changes nothing
 
-        brain.llm.reply = json.dumps({"scene": "x", "feeling": "disliked", "about": "being put down", "reply": "*sulks*"})
+        brain.llm.reply = json.dumps(
+            {"scene": "x", "feeling": "disliked", "about": "being put down", "reply": "*sulks*"}
+        )
         await brain.compose(msg, "direct")  # something he didn't enjoy, but nobody was mean to him
         angel = await brain.db.profile(1, 5)
         assert angel.affection == 60.0 and ("being put down", -1) in [(f.about, f.score) for f in angel.feelings]
@@ -644,7 +724,9 @@ def test_whiskers_starts_mischief_when_a_home_channel_goes_quiet(cfg, tmp_path):
         await brain.observe(msg, GuildSettings(), 0, home=True)
 
         assert await brain.start_mischief(1, 10, "sometimes", 8, now=said + 60) is None  # not quiet yet
-        assert await brain.start_mischief(1, 10, "sometimes", 8, now=said + MISCHIEF_AROUND + 60) is None  # nobody's around
+        assert (
+            await brain.start_mischief(1, 10, "sometimes", 8, now=said + MISCHIEF_AROUND + 60) is None
+        )  # nobody's around
         assert await brain.start_mischief(1, 10, "off", 8, now=said + MISCHIEF_QUIET + 60) is None
         job = await brain.start_mischief(1, 10, "sometimes", 8, now=said + MISCHIEF_QUIET + 60)
         assert job.kind == "mischief" and job.message.message_id == 700 and job.message.owner_id == 8
@@ -706,13 +788,16 @@ def test_in_a_busy_home_channel_each_reply_is_for_one_person(cfg, tmp_path):
     import json
 
     async def go():
-        brain = brain_with(cfg, tmp_path, json.dumps({"scene": "busy", "reply": "*flops over in the middle of everyone*"}))
+        brain = brain_with(
+            cfg, tmp_path, json.dumps({"scene": "busy", "reply": "*flops over in the middle of everyone*"})
+        )
         await brain.db.connect()
         first = incoming("whiskers do you love me?", author=5, message_id=600, owner_id=8)
         await brain.observe(first, GuildSettings(), 0, home=True)
         await brain.record_own_message(first, 601, "*pounces on user5's hand*", 1001.0)
-        for i, (author, text) in enumerate([(6, "was this rejection 💀"), (5, "more than Brandon?"),
-                                            (6, "ik you love me")]):
+        for i, (author, text) in enumerate(
+            [(6, "was this rejection 💀"), (5, "more than Brandon?"), (6, "ik you love me")]
+        ):
             msg = incoming(text, author=author, message_id=610 + i, owner_id=8)
             await brain.observe(msg, GuildSettings(), 0, home=True)
         await brain.compose(msg, "home")
@@ -743,8 +828,9 @@ def test_mischief_waits_for_an_answer_and_even_longer_when_ignored(cfg, tmp_path
             await db.add_message(1, channel, mid, 8, "user8", "hi", at)
 
         async def mischief(channel, mid, at):
-            await db.add_message(1, channel, mid, 99, "Whiskers", "*knocks a mug off the desk*", at, is_self=True,
-                                 unprompted=True)
+            await db.add_message(
+                1, channel, mid, 99, "Whiskers", "*knocks a mug off the desk*", at, is_self=True, unprompted=True
+            )
 
         base = 1_000_000.0
         # Channel 10: nobody answers his antics, so there's no second one, however long it stays quiet
@@ -816,9 +902,19 @@ def test_whiskers_knows_where_he_is_and_what_hes_busy_with_next_time(cfg, tmp_pa
     import json
 
     async def go():
-        brain = brain_with(cfg, tmp_path, json.dumps({
-            "scene": "Kenobi pets him", "reply": "*hops onto the chair arm and kneads*", "feeling": "liked",
-            "about": "pets", "now": "on the arm of Kenobi's chair, kneading"}))
+        brain = brain_with(
+            cfg,
+            tmp_path,
+            json.dumps(
+                {
+                    "scene": "Kenobi pets him",
+                    "reply": "*hops onto the chair arm and kneads*",
+                    "feeling": "liked",
+                    "about": "pets",
+                    "now": "on the arm of Kenobi's chair, kneading",
+                }
+            ),
+        )
         await brain.db.connect()
         msg = incoming("*pets you*", author=5, mentions_me=True, owner_id=8)
         await brain.observe(msg, GuildSettings(), 0)
@@ -897,8 +993,13 @@ def test_after_replying_he_puts_his_feeling_on_their_message(cfg, tmp_path):
     import json
 
     async def go():
-        brain = brain_with(cfg, tmp_path, json.dumps({"scene": "tail pulled", "reply": "*hisses and bolts*",
-                                                      "feeling": "hated", "about": "tail pulling"}))
+        brain = brain_with(
+            cfg,
+            tmp_path,
+            json.dumps(
+                {"scene": "tail pulled", "reply": "*hisses and bolts*", "feeling": "hated", "about": "tail pulling"}
+            ),
+        )
         await brain.db.connect()
         msg = incoming("*pulls your tail*", message_id=800, mentions_me=True)
         reacted = []
@@ -918,8 +1019,9 @@ def test_a_restart_doesnt_make_him_forget_where_he_was(cfg, tmp_path):
     import asyncio
     import json
 
-    reply = json.dumps({"scene": "Kenobi is petting him on the sofa", "reply": "*purrs*",
-                        "now": "on Kenobi's lap, purring"})
+    reply = json.dumps(
+        {"scene": "Kenobi is petting him on the sofa", "reply": "*purrs*", "now": "on Kenobi's lap, purring"}
+    )
 
     async def go():
         before = brain_with(cfg, tmp_path, reply)
@@ -955,8 +1057,10 @@ def test_after_a_long_quiet_spell_he_still_knows_where_he_was(cfg, tmp_path):
         await brain.observe(msg, GuildSettings(reactions=False), 0)
         await brain.compose(msg, "direct")
         notes = brain.llm.calls[-1][0][-1]["content"]
-        assert ("When things last went quiet here you were on Kenobi's lap on the sofa, purring (6 hours ago). "
-                "You've had time to wander off since") in notes
+        assert (
+            "When things last went quiet here you were on Kenobi's lap on the sofa, purring (6 hours ago). "
+            "You've had time to wander off since"
+        ) in notes
         assert "Where you are and what you're doing" not in notes  # not as if no time had passed
 
         brain._now[10] = ("on Kenobi's lap on the sofa, purring", time.time() - 2 * 86400)  # too long ago
@@ -1002,16 +1106,20 @@ def test_people_answered_together_stop_typing_and_leave_the_queue_at_once(cfg, t
                     yield
                 finally:
                     typing_ended[author] = loop.time()
+
             return typing
 
         def deliver_for(author):
             async def deliver(text):
                 posted[author] = loop.time()
                 return 800 + author
+
             return deliver
 
-        tasks = [asyncio.create_task(brain.respond(j, typing_for(j.message.author_id), deliver_for(j.message.author_id)))
-                 for j in jobs]
+        tasks = [
+            asyncio.create_task(brain.respond(j, typing_for(j.message.author_id), deliver_for(j.message.author_id)))
+            for j in jobs
+        ]
         await asyncio.sleep(0.05)  # user2's reply has its turn and has taken user3 and user4 in
         assert jobs[1].folded and jobs[3].folded and not jobs[2].folded  # never someone in another channel
         again = brain.submit("home", incoming("*plays again*", author=3, message_id=710))  # user3 writes again
