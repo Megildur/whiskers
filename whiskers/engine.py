@@ -7,6 +7,7 @@ it builds llama.cpp from source once instead.
 
 "external" mode talks to an OpenAI-compatible server you run yourself (Ollama, LM Studio, a VPS...).
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -30,7 +31,7 @@ log = logging.getLogger("whiskers.engine")
 
 HF_BASE = "https://huggingface.co"
 GITHUB_BASE = "https://github.com/ggml-org/llama.cpp"
-GB = 1024 ** 3
+GB = 1024**3
 # While GitHub or Hugging Face can't be reached, the engine waits this long between tries (Backoff: 5 s, doubling, up to 2 minutes) for as long as it takes, so a first start during an internet outage carries on by itself once the internet is back.
 DOWNLOAD_BACKOFF = (5.0, 2.0, 120.0)
 # The first bytes of each kind of download, checked before the file is kept: a GGUF model and a gzipped archive.
@@ -87,7 +88,7 @@ class Engine:
 
 
 def _human_size(size: float) -> str:
-    return f"{size / GB:.1f} GB" if size >= GB / 10 else f"{size / 1024 ** 2:.0f} MB"
+    return f"{size / GB:.1f} GB" if size >= GB / 10 else f"{size / 1024**2:.0f} MB"
 
 
 def _die_with_parent() -> None:
@@ -141,7 +142,9 @@ class ExternalEngine(Engine):
         async with aiohttp.ClientSession(trust_env=True) as session:
             while True:
                 try:
-                    async with session.get(f"{self.base_url}/models", headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                    async with session.get(
+                        f"{self.base_url}/models", headers=headers, timeout=aiohttp.ClientTimeout(total=10)
+                    ) as resp:
                         if resp.status == 200:
                             if not self.model_name:
                                 data = await resp.json()
@@ -153,7 +156,9 @@ class ExternalEngine(Engine):
                         raise EngineError(f"HTTP {resp.status}")
                 except (aiohttp.ClientError, asyncio.TimeoutError, EngineError) as error:
                     if not warned:
-                        log.warning("Can't reach the AI server at %s yet (%s). Retrying every 15s.", self.base_url, error)
+                        log.warning(
+                            "Can't reach the AI server at %s yet (%s). Retrying every 15s.", self.base_url, error
+                        )
                         warned = True
                     await asyncio.sleep(15)
         self.description = f"{self.model_name} on {self.base_url}"
@@ -243,13 +248,16 @@ class ManagedEngine(Engine):
                 return
             failures = failures + 1 if time.monotonic() - started < 300 else 1
             tail = self._log_tail()
-            log.error("llama-server stopped (exit code %s). Last log lines:\n%s",
-                      self._proc.returncode if self._proc else "?", tail)
+            log.error(
+                "llama-server stopped (exit code %s). Last log lines:\n%s",
+                self._proc.returncode if self._proc else "?",
+                tail,
+            )
             if failures >= 5:
                 self.status = "error: llama-server keeps crashing (see data/llama-server.log)"
                 log.error("Giving up on llama-server after %d quick crashes.", failures)
                 return
-            delay = min(120, 5 * 2 ** failures)
+            delay = min(120, 5 * 2**failures)
             self.status = f"restarting in {delay}s"
             await asyncio.sleep(delay)
 
@@ -264,7 +272,12 @@ class ManagedEngine(Engine):
         if not limit:
             return
         # Weights + KV cache (roughly 0.14 MB per token of context for 3-4B models) + prompt cache + the bot.
-        need = model.stat().st_size + self.cfg.llm_context * 0.14 * 1024 ** 2 + self.cfg.llm_cache_ram_mb * 1024 ** 2 + 400 * 1024 ** 2
+        need = (
+            model.stat().st_size
+            + self.cfg.llm_context * 0.14 * 1024**2
+            + self.cfg.llm_cache_ram_mb * 1024**2
+            + 400 * 1024**2
+        )
         log.info("Memory: about %s needed, %s available.", _human_size(need), _human_size(limit))
         if need > limit * 0.95:
             log.warning(
@@ -278,9 +291,23 @@ class ManagedEngine(Engine):
         chats, chore_slot, per_slot = slot_layout(self.cfg.llm_context, max(1, self.cfg.llm_slots))
         slots = chats + int(chore_slot)
         args = [
-            str(binary), "-m", str(model), "--host", "127.0.0.1", "--port", str(port),
-            "-c", str(per_slot * slots), "-np", str(slots),
-            "-t", str(self.threads), "-tb", str(self.threads), "--alias", self.model_name,
+            str(binary),
+            "-m",
+            str(model),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "-c",
+            str(per_slot * slots),
+            "-np",
+            str(slots),
+            "-t",
+            str(self.threads),
+            "-tb",
+            str(self.threads),
+            "--alias",
+            self.model_name,
         ]
         optional = [
             ("--no-webui", []),
@@ -310,7 +337,10 @@ class ManagedEngine(Engine):
         self.cfg.data_dir.mkdir(parents=True, exist_ok=True)
         with open(self.cfg.data_dir / "llama-server.log", "wb") as log_file:
             self._proc = await asyncio.create_subprocess_exec(
-                *args, stdin=asyncio.subprocess.DEVNULL, stdout=log_file, stderr=asyncio.subprocess.STDOUT,
+                *args,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=log_file,
+                stderr=asyncio.subprocess.STDOUT,
                 preexec_fn=_die_with_parent,
             )
 
@@ -320,7 +350,9 @@ class ManagedEngine(Engine):
                 if self._proc.returncode is not None:
                     raise EngineError("llama-server exited while loading the model")
                 try:
-                    async with session.get(f"http://127.0.0.1:{port}/health", timeout=aiohttp.ClientTimeout(total=5)) as resp:
+                    async with session.get(
+                        f"http://127.0.0.1:{port}/health", timeout=aiohttp.ClientTimeout(total=5)
+                    ) as resp:
                         if resp.status == 200:
                             break
                 except (aiohttp.ClientError, asyncio.TimeoutError):
@@ -333,9 +365,14 @@ class ManagedEngine(Engine):
         self.starts += 1
         self.status = "ready"
         self.ready = True
-        log.info("The AI engine is ready (model loaded in %.0fs). It keeps %d conversation%s ready with %d tokens "
-                 "each%s.", time.monotonic() - started, chats, "s" if chats != 1 else "", per_slot,
-                 ", plus one for background chores" if chore_slot else "")
+        log.info(
+            "The AI engine is ready (model loaded in %.0fs). It keeps %d conversation%s ready with %d tokens each%s.",
+            time.monotonic() - started,
+            chats,
+            "s" if chats != 1 else "",
+            per_slot,
+            ", plus one for background chores" if chore_slot else "",
+        )
 
     def _prepare_slot_dir(self, model: Path, per_slot: int) -> Path | None:
         """The folder llama-server saves slots in, if it can.
@@ -345,8 +382,10 @@ class ManagedEngine(Engine):
         but only if the same model and llama.cpp saved it with the same settings: anything else can't be used.
         """
         slot_dir = self.cfg.data_dir / "slots"
-        made_by = (f"{model.name} {model.stat().st_size} | llama.cpp {self.cfg.llama_cpp_version} | {per_slot} "
-                   f"per slot | flash attention {self.cfg.llm_flash_attn}")
+        made_by = (
+            f"{model.name} {model.stat().st_size} | llama.cpp {self.cfg.llama_cpp_version} | {per_slot} "
+            f"per slot | flash attention {self.cfg.llm_flash_attn}"
+        )
         try:
             same = (slot_dir / "made-by.txt").read_text(encoding="utf-8") == made_by
         except OSError:
@@ -364,7 +403,10 @@ class ManagedEngine(Engine):
     async def _works(self, binary: Path) -> bool:
         try:
             proc = await asyncio.create_subprocess_exec(
-                str(binary), "--help", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                str(binary),
+                "--help",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
             )
             output, _ = await asyncio.wait_for(proc.communicate(), timeout=60)
         except (OSError, asyncio.TimeoutError) as error:
@@ -449,9 +491,17 @@ class ManagedEngine(Engine):
         if program is None:
             log.info("Installing %s from PyPI to build llama.cpp...", name)
             proc = await asyncio.create_subprocess_exec(
-                sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--quiet",
-                "--prefix", str(prefix), name,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                sys.executable,
+                "-m",
+                "pip",
+                "install",
+                "--disable-pip-version-check",
+                "--quiet",
+                "--prefix",
+                str(prefix),
+                name,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
             )
             output, _ = await proc.communicate()
             if proc.returncode != 0:
@@ -476,8 +526,9 @@ class ManagedEngine(Engine):
         work.mkdir(parents=True)
         archive = work / "source.tar.gz"
         async with aiohttp.ClientSession(trust_env=True) as session:
-            await self._download(session, f"{GITHUB_BASE}/archive/refs/tags/{tag}.tar.gz", archive, "AI engine source",
-                                 magic=GZIP_MAGIC)
+            await self._download(
+                session, f"{GITHUB_BASE}/archive/refs/tags/{tag}.tar.gz", archive, "AI engine source", magic=GZIP_MAGIC
+            )
         await asyncio.to_thread(_safe_extract, archive, work)
         sources = [p for p in work.iterdir() if p.is_dir()]
         if not sources:
@@ -487,10 +538,21 @@ class ManagedEngine(Engine):
         cmake = shutil.which("cmake") or await self._pip_tool("cmake")
         ninja = shutil.which("ninja") or (None if shutil.which("make") else await self._pip_tool("ninja"))
         configure = [
-            cmake, "-S", str(src), "-B", str(build), "-DCMAKE_BUILD_TYPE=Release",
-            "-DBUILD_SHARED_LIBS=OFF", "-DGGML_NATIVE=ON", "-DGGML_CCACHE=OFF",
-            "-DLLAMA_BUILD_TESTS=OFF", "-DLLAMA_BUILD_EXAMPLES=OFF", "-DLLAMA_BUILD_SERVER=ON",
-            "-DLLAMA_BUILD_UI=OFF", "-DLLAMA_USE_PREBUILT_UI=OFF", "-DLLAMA_OPENSSL=OFF",
+            cmake,
+            "-S",
+            str(src),
+            "-B",
+            str(build),
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DBUILD_SHARED_LIBS=OFF",
+            "-DGGML_NATIVE=ON",
+            "-DGGML_CCACHE=OFF",
+            "-DLLAMA_BUILD_TESTS=OFF",
+            "-DLLAMA_BUILD_EXAMPLES=OFF",
+            "-DLLAMA_BUILD_SERVER=ON",
+            "-DLLAMA_BUILD_UI=OFF",
+            "-DLLAMA_USE_PREBUILT_UI=OFF",
+            "-DLLAMA_OPENSSL=OFF",
         ]
         if ninja:
             configure += ["-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}"]
@@ -549,8 +611,15 @@ class ManagedEngine(Engine):
             for i, (repo, filename) in enumerate(sources):
                 url = f"{HF_BASE}/{repo}/resolve/main/{quote(filename)}?download=true"
                 try:
-                    await self._download(session, url, path, "model", headers=headers,
-                                         expected=int(preset.size_gb * GB), magic=GGUF_MAGIC)
+                    await self._download(
+                        session,
+                        url,
+                        path,
+                        "model",
+                        headers=headers,
+                        expected=int(preset.size_gb * GB),
+                        magic=GGUF_MAGIC,
+                    )
                     break
                 except EngineError as error:
                     if i == len(sources) - 1 or "wasn't found" not in str(error):
@@ -560,8 +629,9 @@ class ManagedEngine(Engine):
 
     async def _find_hf_file(self, session: aiohttp.ClientSession, repo: str, quant: str, headers: dict) -> str | None:
         try:
-            async with session.get(f"{HF_BASE}/api/models/{repo}/tree/main", headers=headers,
-                                   timeout=aiohttp.ClientTimeout(total=30)) as resp:
+            async with session.get(
+                f"{HF_BASE}/api/models/{repo}/tree/main", headers=headers, timeout=aiohttp.ClientTimeout(total=30)
+            ) as resp:
                 if resp.status != 200:
                     log.warning("Hugging Face file list for %s returned HTTP %s", repo, resp.status)
                     return None
@@ -571,23 +641,36 @@ class ManagedEngine(Engine):
                 log.warning("Couldn't list the files of %s: %s", repo, error)
             return None
         matches = [
-            item["path"] for item in items
-            if item.get("type") == "file" and item["path"].lower().endswith(".gguf")
-            and quant.lower() in item["path"].lower() and "mmproj" not in item["path"].lower()
+            item["path"]
+            for item in items
+            if item.get("type") == "file"
+            and item["path"].lower().endswith(".gguf")
+            and quant.lower() in item["path"].lower()
+            and "mmproj" not in item["path"].lower()
         ]
         return min(matches, key=len) if matches else None
 
-    async def _download(self, session: aiohttp.ClientSession, url: str, dest: Path, label: str,
-                        headers: dict | None = None, expected: int | None = None, magic: bytes | None = None) -> None:
+    async def _download(
+        self,
+        session: aiohttp.ClientSession,
+        url: str,
+        dest: Path,
+        label: str,
+        headers: dict | None = None,
+        expected: int | None = None,
+        magic: bytes | None = None,
+    ) -> None:
         """Download with resume support, so a restart halfway through doesn't start over. The bytes go into `<dest>.part`, which becomes `dest` only once the download is whole and, given `magic`, starts with those bytes; a file that doesn't is deleted. So an interrupted or wrong download never sits at `dest`, where its being there means it's done."""
         dest.parent.mkdir(parents=True, exist_ok=True)
         part = dest.with_name(dest.name + ".part")
         if expected:
             free = shutil.disk_usage(dest.parent).free
             have = part.stat().st_size if part.exists() else 0
-            if free < expected - have + 200 * 1024 ** 2:
-                raise EngineError(f"not enough disk space for the {label}: need about {_human_size(expected - have)}, "
-                                  f"{_human_size(free)} free")
+            if free < expected - have + 200 * 1024**2:
+                raise EngineError(
+                    f"not enough disk space for the {label}: need about {_human_size(expected - have)}, "
+                    f"{_human_size(free)} free"
+                )
         for attempt in range(1, 6):
             have = part.stat().st_size if part.exists() else 0
             request_headers = dict(headers or {})
@@ -599,8 +682,10 @@ class ManagedEngine(Engine):
                     if resp.status == 416 and have:
                         break  # already complete
                     if resp.status in (401, 403):
-                        raise EngineError(f"downloading the {label} was refused (HTTP {resp.status}). "
-                                          "If it's a gated model, put a Hugging Face token in HF_TOKEN.")
+                        raise EngineError(
+                            f"downloading the {label} was refused (HTTP {resp.status}). "
+                            "If it's a gated model, put a Hugging Face token in HF_TOKEN."
+                        )
                     if resp.status == 404:
                         raise EngineError(f"the {label} wasn't found at {url} (HTTP 404)")
                     if resp.status not in (200, 206):
@@ -617,8 +702,13 @@ class ManagedEngine(Engine):
                                 last_report = time.monotonic()
                                 if total:
                                     self.status = f"downloading the {label}: {done * 100 // total}%"
-                                    log.info("Downloading the %s: %d%% (%s of %s)", label, done * 100 // total,
-                                             _human_size(done), _human_size(total))
+                                    log.info(
+                                        "Downloading the %s: %d%% (%s of %s)",
+                                        label,
+                                        done * 100 // total,
+                                        _human_size(done),
+                                        _human_size(total),
+                                    )
                                 else:
                                     self.status = f"downloading the {label}: {_human_size(done)}"
                     if total and done < total:
@@ -635,8 +725,10 @@ class ManagedEngine(Engine):
                 head = file.read(len(magic))
             if head != magic:
                 part.unlink(missing_ok=True)
-                raise EngineError(f"the {label} downloaded from {url} isn't the right kind of file (it starts with "
-                                  f"{head!r}), so it was deleted")
+                raise EngineError(
+                    f"the {label} downloaded from {url} isn't the right kind of file (it starts with "
+                    f"{head!r}), so it was deleted"
+                )
         part.replace(dest)
         log.info("Downloaded the %s (%s).", label, _human_size(dest.stat().st_size))
 

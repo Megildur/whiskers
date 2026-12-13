@@ -119,22 +119,32 @@ def test_old_databases_get_the_new_journal_columns(tmp_path):
     import sqlite3
 
     old = sqlite3.connect(tmp_path / "test.db")
-    old.execute("CREATE TABLE journal (guild_id INTEGER PRIMARY KEY, text TEXT NOT NULL, version INTEGER NOT NULL "
-                "DEFAULT 1, updated_at REAL NOT NULL, since_reflection INTEGER NOT NULL DEFAULT 0, "
-                "reflected_at REAL NOT NULL DEFAULT 0)")
+    old.execute(
+        "CREATE TABLE journal (guild_id INTEGER PRIMARY KEY, text TEXT NOT NULL, version INTEGER NOT NULL "
+        "DEFAULT 1, updated_at REAL NOT NULL, since_reflection INTEGER NOT NULL DEFAULT 0, "
+        "reflected_at REAL NOT NULL DEFAULT 0)"
+    )
     old.execute("INSERT INTO journal (guild_id, text, updated_at) VALUES (1, '- old', 5)")
-    old.execute("CREATE TABLE guild_settings (guild_id INTEGER PRIMARY KEY, mode TEXT NOT NULL DEFAULT 'allowlist', "
-                "chattiness INTEGER NOT NULL DEFAULT 5, reactions INTEGER NOT NULL DEFAULT 1, name_trigger INTEGER "
-                "NOT NULL DEFAULT 1, ping_on_reply INTEGER NOT NULL DEFAULT 0)")
+    old.execute(
+        "CREATE TABLE guild_settings (guild_id INTEGER PRIMARY KEY, mode TEXT NOT NULL DEFAULT 'allowlist', "
+        "chattiness INTEGER NOT NULL DEFAULT 5, reactions INTEGER NOT NULL DEFAULT 1, name_trigger INTEGER "
+        "NOT NULL DEFAULT 1, ping_on_reply INTEGER NOT NULL DEFAULT 0)"
+    )
     old.execute("INSERT INTO guild_settings (guild_id, chattiness) VALUES (1, 12)")
-    old.execute("CREATE TABLE profiles (guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, name TEXT NOT NULL, "
-                "facts TEXT NOT NULL DEFAULT '[]', chats INTEGER NOT NULL DEFAULT 0, first_seen REAL NOT NULL, "
-                "last_seen REAL NOT NULL, PRIMARY KEY (guild_id, user_id))")
-    old.execute("INSERT INTO profiles (guild_id, user_id, name, chats, first_seen, last_seen) VALUES (1, 5, 'Angel', 9, 1, 2)")
-    old.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER NOT NULL, channel_id "
-                "INTEGER NOT NULL, message_id INTEGER NOT NULL UNIQUE, author_id INTEGER NOT NULL, author_name TEXT NOT "
-                "NULL, is_self INTEGER NOT NULL DEFAULT 0, content TEXT NOT NULL, created_at REAL NOT NULL, summarized "
-                "INTEGER NOT NULL DEFAULT 0)")
+    old.execute(
+        "CREATE TABLE profiles (guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, name TEXT NOT NULL, "
+        "facts TEXT NOT NULL DEFAULT '[]', chats INTEGER NOT NULL DEFAULT 0, first_seen REAL NOT NULL, "
+        "last_seen REAL NOT NULL, PRIMARY KEY (guild_id, user_id))"
+    )
+    old.execute(
+        "INSERT INTO profiles (guild_id, user_id, name, chats, first_seen, last_seen) VALUES (1, 5, 'Angel', 9, 1, 2)"
+    )
+    old.execute(
+        "CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER NOT NULL, channel_id "
+        "INTEGER NOT NULL, message_id INTEGER NOT NULL UNIQUE, author_id INTEGER NOT NULL, author_name TEXT NOT "
+        "NULL, is_self INTEGER NOT NULL DEFAULT 0, content TEXT NOT NULL, created_at REAL NOT NULL, summarized "
+        "INTEGER NOT NULL DEFAULT 0)"
+    )
     old.commit()
     old.close()
 

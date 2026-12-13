@@ -41,8 +41,12 @@ def test_the_chore_loop_leaves_the_journal_for_a_long_quiet_and_forces_only_memo
             asked.append((journal, warm_up))
             return memories
 
-        me = SimpleNamespace(db=SimpleNamespace(prune=lambda: real_sleep(0)), engine=SimpleNamespace(ready=True),
-                             scheduler=scheduler, brain=SimpleNamespace(next_chore=next_chore))
+        me = SimpleNamespace(
+            db=SimpleNamespace(prune=lambda: real_sleep(0)),
+            engine=SimpleNamespace(ready=True),
+            scheduler=scheduler,
+            brain=SimpleNamespace(next_chore=next_chore),
+        )
         loop = asyncio.ensure_future(bot.WhiskersBot._chores(me))
         scheduler.last_reply_at = time.monotonic()  # a chat is going on
         await real_sleep(0.05)

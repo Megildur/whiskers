@@ -1,4 +1,5 @@
 """Replies waiting for their turn."""
+
 import asyncio
 import json
 from contextlib import asynccontextmanager
@@ -9,8 +10,11 @@ from whiskers.db import GuildSettings
 
 def test_typing_shows_while_a_reply_waits_for_its_turn(cfg, tmp_path):
     async def go():
-        brain = brain_with(cfg, tmp_path, json.dumps({"scene": "x", "reply": "*purrs*", "feeling": "neutral",
-                                                       "about": "", "now": "on the floor"}))
+        brain = brain_with(
+            cfg,
+            tmp_path,
+            json.dumps({"scene": "x", "reply": "*purrs*", "feeling": "neutral", "about": "", "now": "on the floor"}),
+        )
         await brain.db.connect()
         msg = incoming("whiskers", mentions_me=True, owner_id=8)
         await brain.observe(msg, GuildSettings(), 0)

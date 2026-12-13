@@ -7,7 +7,10 @@ def test_readable_turns_custom_emoji_into_names_and_tidies_spaces():
 
 def test_keywords_skip_stopwords_and_duplicates():
     assert keywords("Do you remember the laser pointer? The LASER was great") == [
-        "remember", "laser", "pointer", "great",
+        "remember",
+        "laser",
+        "pointer",
+        "great",
     ]
 
 
@@ -23,7 +26,7 @@ def test_clean_reply_handles_bold_labels_and_notes_leaks():
 
 def test_clean_reply_keeps_ordinary_colons_and_blocks_mass_pings():
     raw = "Note: *stares* @everyone"
-    assert clean_reply(raw, "Whiskers", ["Alice"]) == "Note: *stares* @​everyone"
+    assert clean_reply(raw, "Whiskers", ["Alice"]) == "Note: *stares* @\u200beveryone"
 
 
 def test_clean_reply_unwraps_quotes():
@@ -45,8 +48,10 @@ def test_ago():
 def test_cat_only_strips_human_words_but_keeps_actions_and_sounds():
     from whiskers.text import cat_only
 
-    raw = ("*tail flicks lazily, ears perked*\nMrrp... I don't talk. I *meow*. Only when I want food or sun. "
-           "*stares at Brandon with one eye* You're not my owner. Mrrp. 🌞")
+    raw = (
+        "*tail flicks lazily, ears perked*\nMrrp... I don't talk. I *meow*. Only when I want food or sun. "
+        "*stares at Brandon with one eye* You're not my owner. Mrrp. 🌞"
+    )
     assert cat_only(raw) == "*tail flicks lazily, ears perked* Mrrp... *meow* *stares at Brandon with one eye* Mrrp."
     assert cat_only("**MEOW!** _sprints over_ purrrr~ mrrp-mrrp") == "MEOW! *sprints over* purrrr~ mrrp-mrrp"
 
@@ -70,8 +75,12 @@ def test_parse_reply_reads_scene_and_reply_even_when_cut_off():
 def test_repeated_actions_finds_what_whiskers_keeps_doing():
     from whiskers.text import repeated_actions
 
-    recent = ["*nuzzles against Brandon's hand, purrs softly* mrrp", "*purrs loudly, starts kneading*",
-              "*nuzzles their hand, meowing softly*", "*flops over dramatically*"]
+    recent = [
+        "*nuzzles against Brandon's hand, purrs softly* mrrp",
+        "*purrs loudly, starts kneading*",
+        "*nuzzles their hand, meowing softly*",
+        "*flops over dramatically*",
+    ]
     assert repeated_actions(recent, ignore={"Brandon"}) == ["nuzzles"]  # purring again is fine
     assert repeated_actions(recent, ignore={"Brandon"}, times=3) == []
     assert repeated_actions(recent + ["*nuzzles the couch*"], ignore={"Brandon"}, times=3) == ["nuzzles"]
@@ -82,9 +91,11 @@ def test_repeated_actions_ignores_the_toy_and_the_people_in_the_scene():
     from whiskers.text import repeated_actions
 
     # From the chat log: three wand messages got "you've been repeating yourself (wand, general, kenobi)".
-    recent = ["*pounces at the wand, misses, then twists around to bat at General Kenobi's feathers*",
-              "*prances around with the wand, then pounces on General Kenobi's shoelace*",
-              "*drops the wand, then slowly pounces on it again under the couch*"]
+    recent = [
+        "*pounces at the wand, misses, then twists around to bat at General Kenobi's feathers*",
+        "*prances around with the wand, then pounces on General Kenobi's shoelace*",
+        "*drops the wand, then slowly pounces on it again under the couch*",
+    ]
     assert repeated_actions(recent, ignore={"General Kenobi"}, times=3) == ["pounces"]
     assert repeated_actions(["*looks up*", "*sniffs, then looks back*", "*looks over*"], times=3) == ["looks"]
     assert repeated_actions(["*bats the yarn, and then chases it*"] * 3, times=3) == ["bats", "chases"]
@@ -107,7 +118,8 @@ def test_stray_asterisks_and_first_person_actions_are_tidied():
 
     assert cat_only("*glares up at Angel* MEOW*") == "*glares up at Angel* MEOW"
     assert as_stage_directions("*flops onto my back, hiding my face* mrrp *grooms myself*") == (
-        "*flops onto its back, hiding its face* mrrp *grooms itself*")
+        "*flops onto its back, hiding its face* mrrp *grooms itself*"
+    )
     assert as_stage_directions("my *naps*") == "my *naps*"  # only inside actions
 
 
@@ -116,11 +128,14 @@ def test_cat_only_keeps_actions_the_model_wrote_sloppily():
 
     # From real simulations: narration outside the asterisks, asterisks used as commas, stray braces
     assert cat_only("*launches straight up*, lands already running, and vanishes under the bed *HSSS*") == (
-        "*launches straight up, lands already running, and vanishes under the bed* *HSSS*")
+        "*launches straight up, lands already running, and vanishes under the bed* *HSSS*"
+    )
     assert cat_only("*YOWLS * CRASHLANDS into the bushes outside * GLARES UP AT THE WINDOW*") == (
-        "*yowls, crashlands into the bushes outside, glares up at the window*")
+        "*yowls, crashlands into the bushes outside, glares up at the window*"
+    )
     assert cat_only("*tilts head* } MRRP? *paws at Brandon's hand* MEEP. }") == (
-        "*tilts head* MRRP? *paws at Brandon's hand* MEEP.")
+        "*tilts head* MRRP? *paws at Brandon's hand* MEEP."
+    )
     assert cat_only("*pauses, ears twitching*, MREOW") == "*pauses, ears twitching* MREOW"
     assert cat_only("*hops down* PRRP *sniffs* MRAP? mlem") == "*hops down* PRRP *sniffs* MRAP? mlem"
     assert cat_only("*stares at Tearyu") == "*stares at Tearyu*"
@@ -130,8 +145,15 @@ def test_cat_only_keeps_actions_the_model_wrote_sloppily():
 def test_makes_sound_hears_sounds_said_and_done():
     from whiskers.text import makes_sound
 
-    for text in ["*kneads* MRRP!", "mrrp?", "*starts purring*", "*lands with a yowl*", "*hisses at the vacuum*",
-                 "*sprints to the kitchen* MEOW!", "*chirps at the birds*"]:
+    for text in [
+        "*kneads* MRRP!",
+        "mrrp?",
+        "*starts purring*",
+        "*lands with a yowl*",
+        "*hisses at the vacuum*",
+        "*sprints to the kitchen* MEOW!",
+        "*chirps at the birds*",
+    ]:
         assert makes_sound(text), text
     for text in ["*trots over*", "*flops down dramatically on his back*", "*tilts head, then swipes at the mirror*"]:
         assert not makes_sound(text), text
@@ -141,13 +163,18 @@ def test_parse_feeling_reads_how_whiskers_felt():
     from whiskers.text import parse_feeling
 
     assert parse_feeling('{"scene": "x", "feeling": "Hated", "about": "tail pulling.", "reply": "*hiss*"}') == (
-        "hated", "tail pulling")
+        "hated",
+        "tail pulling",
+    )
     assert parse_feeling('{"scene": "x", "feeling": "loved", "about": "tuna", "reply": "*ea') == ("loved", "tuna")
     assert parse_feeling('{"scene": "x", "reply": "*naps*"}') == ("", "")
 
 
 def test_links_reach_whiskers_as_what_people_see():
-    assert readable("lol https://tenor.com/view/cat-vibing-cat-jam-gif-18913937") == "lol [sends a gif: cat vibing cat jam]"
+    assert (
+        readable("lol https://tenor.com/view/cat-vibing-cat-jam-gif-18913937")
+        == "lol [sends a gif: cat vibing cat jam]"
+    )
     assert readable("https://giphy.com/gifs/cat-funny-kitten-3o7TKSjRrfIPjeiVyM") == "[sends a gif: cat funny kitten]"
     assert readable("https://media.tenor.com/abc/tenor.gif") == "[sends a gif]"
     assert readable("https://imgflip.com/gif/8abc12") == readable("https://i.imgflip.com/8abc12.gif") == "[sends a gif]"
@@ -167,8 +194,10 @@ def test_run_together_sounds_and_a_sound_holding_an_actions_asterisk():
     assert cat_only("*MEOW! *sits down to think about it* MRRP") == "MEOW! *sits down to think about it* MRRP"
     assert cat_only("*thinks that you are weird* *naps*") == "*naps*"
     # Speech tacked onto an action is cut off, and the action stays
-    assert cat_only("*looks up at him with wide eyes, then back to the box, as if to say 'what? This is awesome!'* "
-                    "MRRP!") == "*looks up at him with wide eyes, then back to the box* MRRP!"
+    assert (
+        cat_only("*looks up at him with wide eyes, then back to the box, as if to say 'what? This is awesome!'* MRRP!")
+        == "*looks up at him with wide eyes, then back to the box* MRRP!"
+    )
     assert cat_only("*stares at Kai and says hi*") == "*stares at Kai*"
     assert cat_only("*looks at Milo with a chirp* MREEP?") == "*looks at Milo with a chirp* MREEP?"
 
@@ -185,15 +214,29 @@ def test_replies_are_read_from_json_even_while_being_written():
     from whiskers.text import narration_as_action, read_reply, written_reply
 
     assert read_reply('{"scene": "x", "reply": "*naps*", "feeling": "Loved", "about": "tuna."}') == (
-        "x", "*naps*", "loved", "tuna", "")
-    assert read_reply('{"scene": "x", "reply": "*hops onto the chair arm*", "feeling": "neutral", "about": "", '
-                      '"now": "on the arm of Kenobi\'s chair."}').now == "on the arm of Kenobi's chair"
-    assert read_reply('{"scene": "x", "reply": "*naps*", "feeling": "liked", "about": "", "now": "curled up on the'
-                      ).now == "curled up on the"  # cut off: as much as there is
+        "x",
+        "*naps*",
+        "loved",
+        "tuna",
+        "",
+    )
+    assert (
+        read_reply(
+            '{"scene": "x", "reply": "*hops onto the chair arm*", "feeling": "neutral", "about": "", '
+            '"now": "on the arm of Kenobi\'s chair."}'
+        ).now
+        == "on the arm of Kenobi's chair"
+    )
+    assert (
+        read_reply('{"scene": "x", "reply": "*naps*", "feeling": "liked", "about": "", "now": "curled up on the').now
+        == "curled up on the"
+    )  # cut off: as much as there is
     assert read_reply("just some text") == ("", "just some text", "", "", "")
     assert written_reply('{"scene": "x", "reply": "*na') is None
     assert written_reply('{"scene": "x", "reply": "*naps*"') == "*naps*"
-    assert narration_as_action("Whiskers leans into the hand and purrs.", "Whiskers") == "*leans into the hand and purrs*"
+    assert (
+        narration_as_action("Whiskers leans into the hand and purrs.", "Whiskers") == "*leans into the hand and purrs*"
+    )
     assert narration_as_action("He flops over!", "Whiskers") == "*flops over*"
     assert narration_as_action("Hello there, I am a cat.", "Whiskers") == ""
     assert narration_as_action("What do you want?", "Whiskers") == ""
@@ -207,14 +250,24 @@ def test_a_reply_that_doesnt_fit_where_whiskers_was_is_spotted():
     assert position_of("on the arm of Kenobi's chair, kneading") == "high"
     assert position_of("on the floor, batting the catnip mouse") == "floor"
     assert position_of("by the window") is None
-    assert out_of_place("on the floor near the desk", "Milo: *keeps typing*",
-                        "*pushes a cup slowly toward the edge*") == "reaches up from the floor"
-    assert out_of_place("on the floor near the desk", "Milo: *keeps typing*", "*jumps onto the desk and pushes a cup*") is None
-    assert out_of_place("on Milo's belly", "Brandon: come here buddy",
-                        "*trots over to Brandon*") == "walks off someone without getting down"
+    assert (
+        out_of_place("on the floor near the desk", "Milo: *keeps typing*", "*pushes a cup slowly toward the edge*")
+        == "reaches up from the floor"
+    )
+    assert (
+        out_of_place("on the floor near the desk", "Milo: *keeps typing*", "*jumps onto the desk and pushes a cup*")
+        is None
+    )
+    assert (
+        out_of_place("on Milo's belly", "Brandon: come here buddy", "*trots over to Brandon*")
+        == "walks off someone without getting down"
+    )
     assert out_of_place("on Milo's belly", "Brandon: come here buddy", "*hops down and trots over to Brandon*") is None
     assert out_of_place("in Kenobi's arms", "Kenobi: *sets you down on the floor*", "*trots off*") is None  # moved
-    assert out_of_place("in Kenobi's arms", "Kenobi: *keeps holding*", "*pads over to the door*") == "walks while being held"
+    assert (
+        out_of_place("in Kenobi's arms", "Kenobi: *keeps holding*", "*pads over to the door*")
+        == "walks while being held"
+    )
 
 
 def test_the_same_sound_three_times_running_is_a_habit():

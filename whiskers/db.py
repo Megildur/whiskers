@@ -6,6 +6,7 @@
 - profiles: what Whiskers knows about each person and how it feels about them.
 - journal: who Whiskers has become, rewritten as the server shapes it (old versions kept for undo).
 """
+
 from __future__ import annotations
 
 import json
@@ -41,6 +42,7 @@ MISTREATMENT = re.compile(
 
 def mistreated(text: str) -> bool:
     return bool(MISTREATMENT.search(text or ""))
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS guild_settings (
@@ -221,6 +223,7 @@ class Memory:
 @dataclass
 class Belonging:
     """Something a person gave Whiskers to keep: a toy, a bed, a cat tree."""
+
     id: int
     item: str  # "a big cat tree with little houses"
     giver_id: int  # 0 when the memory writer named nobody in the chat
@@ -231,6 +234,7 @@ class Belonging:
 @dataclass
 class Feeling:
     """Something a person did that Whiskers loved, liked, disliked or hated, and how he feels about it overall."""
+
     about: str  # "belly rubs", "tail pulling"
     feeling: str  # the most recent time
     at: float
@@ -267,14 +271,32 @@ class Journal:
 
 
 def _row_message(row) -> StoredMessage:
-    return StoredMessage(row["id"], row["guild_id"], row["channel_id"], row["message_id"], row["author_id"],
-                         row["author_name"], bool(row["is_self"]), row["content"], row["created_at"])
+    return StoredMessage(
+        row["id"],
+        row["guild_id"],
+        row["channel_id"],
+        row["message_id"],
+        row["author_id"],
+        row["author_name"],
+        bool(row["is_self"]),
+        row["content"],
+        row["created_at"],
+    )
 
 
 def _row_profile(row) -> Profile:
     feelings = [Feeling(f["about"], f["feeling"], f["at"], f.get("score")) for f in json.loads(row["feelings"] or "[]")]
-    return Profile(row["user_id"], row["name"], json.loads(row["facts"]), row["chats"], row["first_seen"],
-                   row["last_seen"], row["affection"], feelings, bool(row["chosen"]))
+    return Profile(
+        row["user_id"],
+        row["name"],
+        json.loads(row["facts"]),
+        row["chats"],
+        row["first_seen"],
+        row["last_seen"],
+        row["affection"],
+        feelings,
+        bool(row["chosen"]),
+    )
 
 
 def similar(a: str, b: str) -> bool:
@@ -298,8 +320,10 @@ def same_item(a: str, b: str) -> bool:
     return bool(shorter) and shorter <= longer
 
 
-FILLER = frozenset("being getting having with from that this into onto over under about after before their there "
-                   "them they your yours".split())
+FILLER = frozenset(
+    "being getting having with from that this into onto over under about after before their there "
+    "them they your yours".split()
+)
 
 
 def same_thing(a: str, b: str) -> bool:
@@ -368,10 +392,16 @@ class Database:
             if affection < 0 and not hurt:
                 affection = 0.0
             if affection != row["affection"]:
-                await self.conn.execute("UPDATE profiles SET affection = ? WHERE guild_id = ? AND user_id = ?",
-                                        (affection, row["guild_id"], row["user_id"]))
-                log.info("Whiskers forgave %s for dislikes that weren't their fault: affection %+.0f -> %+.0f.",
-                         row["name"], row["affection"], affection)
+                await self.conn.execute(
+                    "UPDATE profiles SET affection = ? WHERE guild_id = ? AND user_id = ?",
+                    (affection, row["guild_id"], row["user_id"]),
+                )
+                log.info(
+                    "Whiskers forgave %s for dislikes that weren't their fault: affection %+.0f -> %+.0f.",
+                    row["name"],
+                    row["affection"],
+                    affection,
+                )
 
     async def close(self) -> None:
         if self._conn:
@@ -386,9 +416,18 @@ class Database:
             return cached
         async with self.conn.execute("SELECT * FROM guild_settings WHERE guild_id = ?", (guild_id,)) as cur:
             row = await cur.fetchone()
-        settings = GuildSettings() if row is None else GuildSettings(
-            row["mode"], row["chattiness"], bool(row["reactions"]), bool(row["name_trigger"]),
-            bool(row["ping_on_reply"]), row["owner_id"], row["mischief"],
+        settings = (
+            GuildSettings()
+            if row is None
+            else GuildSettings(
+                row["mode"],
+                row["chattiness"],
+                bool(row["reactions"]),
+                bool(row["name_trigger"]),
+                bool(row["ping_on_reply"]),
+                row["owner_id"],
+                row["mischief"],
+            )
         )
         self._settings[guild_id] = settings
         return settings
@@ -415,14 +454,17 @@ class Database:
         self._rules[guild_id] = rules
         return rules
 
-    async def set_channel_rule(self, guild_id: int, channel_id: int, *, rule: str | None = ...,
-                               chattiness: int | None = ...) -> None:
+    async def set_channel_rule(
+        self, guild_id: int, channel_id: int, *, rule: str | None = ..., chattiness: int | None = ...
+    ) -> None:
         """Set the allow/block rule and/or chattiness override. Arguments left out keep their value."""
         current = (await self.channel_rules(guild_id)).get(channel_id, ChannelRule())
         new_rule = current.rule if rule is ... else rule
         new_chattiness = current.chattiness if chattiness is ... else chattiness
         if new_rule is None and new_chattiness is None:
-            await self.conn.execute("DELETE FROM channel_rules WHERE guild_id = ? AND channel_id = ?", (guild_id, channel_id))
+            await self.conn.execute(
+                "DELETE FROM channel_rules WHERE guild_id = ? AND channel_id = ?", (guild_id, channel_id)
+            )
         else:
             await self.conn.execute(
                 "INSERT INTO channel_rules (guild_id, channel_id, rule, chattiness) VALUES (?, ?, ?, ?) "
@@ -434,14 +476,36 @@ class Database:
 
     # ---- messages ----
 
-    async def add_message(self, guild_id: int, channel_id: int, message_id: int, author_id: int, author_name: str,
-                          content: str, created_at: float, is_self: bool = False, unprompted: bool = False,
-                          scene: str = "", now: str = "") -> None:
+    async def add_message(
+        self,
+        guild_id: int,
+        channel_id: int,
+        message_id: int,
+        author_id: int,
+        author_name: str,
+        content: str,
+        created_at: float,
+        is_self: bool = False,
+        unprompted: bool = False,
+        scene: str = "",
+        now: str = "",
+    ) -> None:
         await self.conn.execute(
             "INSERT OR IGNORE INTO messages (guild_id, channel_id, message_id, author_id, author_name, is_self, content, "
             "created_at, unprompted, scene, now) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (guild_id, channel_id, message_id, author_id, author_name, int(is_self), content[:1000], created_at,
-             int(unprompted), scene[:300], now[:200]),
+            (
+                guild_id,
+                channel_id,
+                message_id,
+                author_id,
+                author_name,
+                int(is_self),
+                content[:1000],
+                created_at,
+                int(unprompted),
+                scene[:300],
+                now[:200],
+            ),
         )
         await self.conn.commit()
 
@@ -449,7 +513,8 @@ class Database:
         """Whiskers' scene notes on his messages before row `row_id` in a channel, newest last: (when, note)."""
         async with self.conn.execute(
             "SELECT created_at, scene FROM messages WHERE channel_id = ? AND id < ? AND is_self = 1 AND scene != '' "
-            "ORDER BY id DESC LIMIT ?", (channel_id, row_id, limit),
+            "ORDER BY id DESC LIMIT ?",
+            (channel_id, row_id, limit),
         ) as cur:
             rows = await cur.fetchall()
         return [(row["created_at"], row["scene"]) for row in reversed(rows)]
@@ -513,15 +578,23 @@ class Database:
             rows = await cur.fetchall()
         return [_row_message(row) for row in reversed(rows)]
 
-    async def summary_batch(self, *, full: int = 30, quiet: int = 6, quiet_seconds: float = 2700,
-                            max_rows: int = 40, channel_id: int | None = None) -> list[StoredMessage]:
+    async def summary_batch(
+        self,
+        *,
+        full: int = 30,
+        quiet: int = 6,
+        quiet_seconds: float = 2700,
+        max_rows: int = 40,
+        channel_id: int | None = None,
+    ) -> list[StoredMessage]:
         """The next chunk of chat to turn into memories: a busy channel, or one that has gone quiet.
         `channel_id` looks at that channel only."""
         now = time.time()
         only = " AND channel_id = ?" if channel_id is not None else ""
         async with self.conn.execute(
             "SELECT channel_id, COUNT(*) AS n, MAX(created_at) AS newest FROM messages "
-            f"WHERE summarized = 0{only} GROUP BY channel_id", () if channel_id is None else (channel_id,)
+            f"WHERE summarized = 0{only} GROUP BY channel_id",
+            () if channel_id is None else (channel_id,),
         ) as cur:
             channels = await cur.fetchall()
         for row in channels:
@@ -547,8 +620,9 @@ class Database:
 
     # ---- memories ----
 
-    async def add_memory(self, guild_id: int, channel_id: int, content: str, user_ids: list[int],
-                         created_at: float | None = None) -> int:
+    async def add_memory(
+        self, guild_id: int, channel_id: int, content: str, user_ids: list[int], created_at: float | None = None
+    ) -> int:
         cur = await self.conn.execute(
             "INSERT INTO memories (guild_id, channel_id, content, created_at) VALUES (?, ?, ?, ?)",
             (guild_id, channel_id, content, created_at or time.time()),
@@ -566,12 +640,17 @@ class Database:
             return []
         if self.fts:
             query = " OR ".join('"' + w.replace('"', "") + '"' for w in words)
-            sql = ("SELECT m.id, m.content, m.created_at FROM memories_fts f JOIN memories m ON m.id = f.rowid "
-                   "WHERE memories_fts MATCH ? AND m.guild_id = ? ORDER BY bm25(memories_fts) LIMIT ?")
+            sql = (
+                "SELECT m.id, m.content, m.created_at FROM memories_fts f JOIN memories m ON m.id = f.rowid "
+                "WHERE memories_fts MATCH ? AND m.guild_id = ? ORDER BY bm25(memories_fts) LIMIT ?"
+            )
             params: tuple = (query, guild_id, limit)
         else:
-            sql = ("SELECT id, content, created_at FROM memories WHERE guild_id = ? AND ("
-                   + " OR ".join("content LIKE ?" for _ in words) + ") ORDER BY created_at DESC LIMIT ?")
+            sql = (
+                "SELECT id, content, created_at FROM memories WHERE guild_id = ? AND ("
+                + " OR ".join("content LIKE ?" for _ in words)
+                + ") ORDER BY created_at DESC LIMIT ?"
+            )
             params = (guild_id, *[f"%{w}%" for w in words], limit)
         async with self.conn.execute(sql, params) as cur:
             return [Memory(r["id"], r["content"], r["created_at"]) for r in await cur.fetchall()]
@@ -579,7 +658,8 @@ class Database:
     async def memories_about(self, guild_id: int, user_id: int, limit: int = 2) -> list[Memory]:
         async with self.conn.execute(
             "SELECT m.id, m.content, m.created_at FROM memories m JOIN memory_people p ON p.memory_id = m.id "
-            "WHERE m.guild_id = ? AND p.user_id = ? ORDER BY m.created_at DESC LIMIT ?", (guild_id, user_id, limit),
+            "WHERE m.guild_id = ? AND p.user_id = ? ORDER BY m.created_at DESC LIMIT ?",
+            (guild_id, user_id, limit),
         ) as cur:
             return [Memory(r["id"], r["content"], r["created_at"]) for r in await cur.fetchall()]
 
@@ -593,8 +673,9 @@ class Database:
 
     # ---- his things ----
 
-    async def add_belonging(self, guild_id: int, item: str, giver_id: int, giver_name: str,
-                            given_at: float | None = None) -> str | None:
+    async def add_belonging(
+        self, guild_id: int, item: str, giver_id: int, giver_name: str, given_at: float | None = None
+    ) -> str | None:
         """Keep something someone gave Whiskers. Returns the thing as kept (cut to ITEM_LENGTH), or None if he already has it (same_item), it's too short to be a thing, or it's older than all of the newest BELONGINGS_KEPT, which are all that's kept: a cat loses the odd toy under the couch."""
         item = " ".join(item.split()).strip(" .")
         if len(item) > ITEM_LENGTH:  # every reply's notes carry it: a few words, cut at a word
@@ -620,10 +701,13 @@ class Database:
     async def belongings(self, guild_id: int, limit: int = 8) -> list[Belonging]:
         """His things, newest first."""
         async with self.conn.execute(
-            "SELECT * FROM belongings WHERE guild_id = ? ORDER BY given_at DESC, id DESC LIMIT ?", (guild_id, limit),
+            "SELECT * FROM belongings WHERE guild_id = ? ORDER BY given_at DESC, id DESC LIMIT ?",
+            (guild_id, limit),
         ) as cur:
-            return [Belonging(r["id"], r["item"], r["giver_id"], r["giver_name"], r["given_at"])
-                    for r in await cur.fetchall()]
+            return [
+                Belonging(r["id"], r["item"], r["giver_id"], r["giver_name"], r["given_at"])
+                for r in await cur.fetchall()
+            ]
 
     async def gifts_from(self, guild_id: int, user_id: int) -> list[str]:
         """The things one person gave him, newest first: what /cat memories shows them, and only them."""
@@ -638,8 +722,9 @@ class Database:
         return [g for g in guilds if f"gifts-checked:{g}" not in done]
 
     async def mark_gifts_checked(self, guild_id: int) -> None:
-        await self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                                (f"gifts-checked:{guild_id}", str(time.time())))
+        await self.conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (f"gifts-checked:{guild_id}", str(time.time()))
+        )
         await self.conn.commit()
 
     # ---- people ----
@@ -674,8 +759,9 @@ class Database:
         ) as cur:
             return [_row_profile(row) for row in await cur.fetchall()]
 
-    async def save_feelings(self, guild_id: int, user_id: int, affection: float, feelings: list[Feeling],
-                            chosen: bool) -> None:
+    async def save_feelings(
+        self, guild_id: int, user_id: int, affection: float, feelings: list[Feeling], chosen: bool
+    ) -> None:
         await self.conn.execute(
             "UPDATE profiles SET affection = ?, feelings = ?, chosen = ? WHERE guild_id = ? AND user_id = ?",
             (affection, json.dumps([asdict(f) for f in feelings]), int(chosen), guild_id, user_id),
@@ -728,8 +814,16 @@ class Database:
             row = await cur.fetchone()
         if row is None:
             return Journal(default_journal(self.bot_name), 1, 0.0)
-        return Journal(row["text"], row["version"], row["updated_at"], row["since_reflection"], row["reflected_at"],
-                       bool(row["can_speak"]), row["reflections"], row["born_at"])
+        return Journal(
+            row["text"],
+            row["version"],
+            row["updated_at"],
+            row["since_reflection"],
+            row["reflected_at"],
+            bool(row["can_speak"]),
+            row["reflections"],
+            row["born_at"],
+        )
 
     async def set_journal(self, guild_id: int, text: str, reason: str) -> Journal:
         current = await self.journal(guild_id)

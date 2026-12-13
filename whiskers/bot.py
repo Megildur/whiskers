@@ -1,4 +1,5 @@
 """The Discord client that ties everything together."""
+
 from __future__ import annotations
 
 import asyncio
@@ -45,8 +46,14 @@ def chore_rules(idle: float, put_off: float, busy: bool) -> tuple[bool, bool, bo
 
 
 CAT_ACTIVITIES = [
-    "chasing a laser dot", "napping in a sunbeam", "knocking things off the table", "staring at the wall",
-    "guarding the treat drawer", "batting at a string", "sitting in a box", "judging everyone",
+    "chasing a laser dot",
+    "napping in a sunbeam",
+    "knocking things off the table",
+    "staring at the wall",
+    "guarding the treat drawer",
+    "batting at a string",
+    "sitting in a box",
+    "judging everyone",
 ]
 
 
@@ -58,7 +65,9 @@ class WhiskersBot(commands.Bot):
         intents.message_content = True
         intents.dm_messages = cfg.allow_dms
         super().__init__(
-            command_prefix=commands.when_mentioned, intents=intents, help_command=None,
+            command_prefix=commands.when_mentioned,
+            intents=intents,
+            help_command=None,
             allowed_mentions=discord.AllowedMentions.none(),
         )
         self.cfg = cfg
@@ -98,7 +107,9 @@ class WhiskersBot(commands.Bot):
             if not is_transient_error(error):
                 raise
             self._sync_pending = True
-            log.warning("Couldn't publish the slash commands (%s); trying again once connected to Discord.", describe(error))
+            log.warning(
+                "Couldn't publish the slash commands (%s); trying again once connected to Discord.", describe(error)
+            )
         self._background = [asyncio.create_task(self._chores()), asyncio.create_task(self._presence())]
         self._setup_done = True
 
@@ -110,7 +121,10 @@ class WhiskersBot(commands.Bot):
                 await self._sync_commands()
                 self._sync_pending = False
             except DISCORD_REST_ERRORS as error:
-                log.warning("Still couldn't publish the slash commands (%s); trying again at the next new session.", describe(error))
+                log.warning(
+                    "Still couldn't publish the slash commands (%s); trying again at the next new session.",
+                    describe(error),
+                )
 
     async def on_resumed(self) -> None:
         resilience.tracker("discord").record_recovery()
@@ -143,8 +157,9 @@ class WhiskersBot(commands.Bot):
     async def _on_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
         if isinstance(error, app_commands.CheckFailure) and interaction.response.is_done():
             return
-        log.error("Command /%s failed", interaction.command.qualified_name if interaction.command else "?",
-                  exc_info=error)
+        log.error(
+            "Command /%s failed", interaction.command.qualified_name if interaction.command else "?", exc_info=error
+        )
         text = "Something went wrong running that command."
         if isinstance(error, app_commands.CheckFailure):
             text = "You can't use this command here."
@@ -175,8 +190,11 @@ class WhiskersBot(commands.Bot):
                 if force:
                     chore = await self.brain.next_chore(journal=False, warm_up=False)
                     if chore is not None:
-                        log.info("Whiskers has been too busy for its memory chores (memories, old gifts) for %.0f "
-                                 "minutes, so it takes its turn now.", put_off / 60)
+                        log.info(
+                            "Whiskers has been too busy for its memory chores (memories, old gifts) for %.0f "
+                            "minutes, so it takes its turn now.",
+                            put_off / 60,
+                        )
                         if await self.scheduler.run_chore(chore, take_turn=True):
                             waiting_since = None
                             outage.record_recovery()

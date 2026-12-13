@@ -1,4 +1,5 @@
 """What Whiskers does when the host loses its internet: which errors count as an outage, the waits between tries, the few log lines an outage makes instead of a traceback per try, a start that waits for Discord, a stop in the middle of a wait, the engine's downloads, the chores, the status, mischief and the reply paths. Nothing here touches the network."""
+
 import asyncio
 import dataclasses
 import errno
@@ -6,7 +7,7 @@ import gzip
 import logging
 import socket
 import ssl
-import sys
+import tarfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -67,25 +68,51 @@ def outage_lines(caplog, text):
 
 # ---- the module ----
 
+
 def test_errors_waiting_can_fix_are_told_apart_from_bugs_and_settings():
     transient = [
-        aiohttp.ClientConnectionError("x"), aiohttp.ServerDisconnectedError(), aiohttp.ClientPayloadError("cut"),
-        ConnectionResetError(), ConnectionRefusedError(), TimeoutError(), asyncio.TimeoutError(),
-        socket.gaierror(-3, "Temporary failure in name resolution"), OSError(errno.ENETUNREACH, "Network is unreachable"), OSError("x"),
-        discord.GatewayNotFound(), http_error(500), http_error(503), http_error(429), closed(1006), closed(1001),
-        aiohttp.ClientResponseError(None, (), status=502), EOFError(),
+        aiohttp.ClientConnectionError("x"),
+        aiohttp.ServerDisconnectedError(),
+        aiohttp.ClientPayloadError("cut"),
+        ConnectionResetError(),
+        ConnectionRefusedError(),
+        TimeoutError(),
+        asyncio.TimeoutError(),
+        socket.gaierror(-3, "Temporary failure in name resolution"),
+        OSError(errno.ENETUNREACH, "Network is unreachable"),
+        OSError("x"),
+        discord.GatewayNotFound(),
+        http_error(500),
+        http_error(503),
+        http_error(429),
+        closed(1006),
+        closed(1001),
+        aiohttp.ClientResponseError(None, (), status=502),
+        EOFError(),
     ]
     not_transient = [
-        discord.LoginFailure("bad token"), discord.PrivilegedIntentsRequired(None), http_error(400), http_error(403),
-        http_error(404), closed(4004), closed(4014), aiohttp.ClientResponseError(None, (), status=404),
+        discord.LoginFailure("bad token"),
+        discord.PrivilegedIntentsRequired(None),
+        http_error(400),
+        http_error(403),
+        http_error(404),
+        closed(4004),
+        closed(4014),
+        aiohttp.ClientResponseError(None, (), status=404),
         aiohttp.InvalidURL("x"),
         aiohttp.ClientConnectorCertificateError(
             aiohttp.client_reqrep.ConnectionKey("discord.com", 443, True, True, None, None, None),
             ssl.SSLCertVerificationError(1, "certificate verify failed"),
         ),
         aiohttp.ServerFingerprintMismatch(b"a", b"b", "discord.com", 443),
-        FileNotFoundError(2, "no such file"), PermissionError(13, "denied"), ValueError("bug"),
-        KeyError("bug"), asyncio.CancelledError(), KeyboardInterrupt(), SystemExit(1), EngineError("MODEL_PATH missing"),
+        FileNotFoundError(2, "no such file"),
+        PermissionError(13, "denied"),
+        ValueError("bug"),
+        KeyError("bug"),
+        asyncio.CancelledError(),
+        KeyboardInterrupt(),
+        SystemExit(1),
+        EngineError("MODEL_PATH missing"),
         LLMError("HTTP 400: bad request"),
     ]
     assert [e for e in transient if not R.is_transient_error(e)] == []
@@ -153,13 +180,20 @@ def test_an_outage_is_one_warning_a_summary_every_five_minutes_and_one_line_when
 
 
 def make_record(name, msg, error):
-    return logging.LogRecord(name, logging.ERROR, __file__, 1, msg, (2.5,) if "%" in msg else (), (type(error), error, None))
+    return logging.LogRecord(
+        name, logging.ERROR, __file__, 1, msg, (2.5,) if "%" in msg else (), (type(error), error, None)
+    )
 
 
 def test_discord_pys_reconnect_traceback_storm_becomes_one_warning(caplog):
     caplog.set_level(logging.INFO, logger="whiskers.resilience")
     keep = R.OutageLogFilter()
-    records = [make_record("discord.client", "Attempting a reconnect in %.2fs", OSError(errno.ENETUNREACH, "Network is unreachable")) for _ in range(10)]
+    records = [
+        make_record(
+            "discord.client", "Attempting a reconnect in %.2fs", OSError(errno.ENETUNREACH, "Network is unreachable")
+        )
+        for _ in range(10)
+    ]
     assert [keep.filter(r) for r in records] == [False] * 10
     assert R.tracker("discord").failures == 10 and len(outage_lines(caplog, "Outage: Discord")) == 1
     assert keep.filter(make_record("discord.client", "Ignoring exception in on_message", ValueError("bug"))) is True
@@ -199,6 +233,7 @@ def test_one_suppressed_record_across_multiple_handlers_is_counted_once():
 
 
 # ---- starting and stopping ----
+
 
 class FakeBot:
     """Just what start_with_retry and run_bot use: a login that fails `failures` times (running setup_hook only when it works, like discord.py), then a connect that returns."""
@@ -279,9 +314,15 @@ def test_real_discord_client_retries_login_without_reusing_closed_connector(monk
                     return {"id": "1", "username": "bot", "discriminator": "0", "avatar": None, "bot": True}
                 if route.path == "/oauth2/applications/@me":
                     return {
-                        "id": "1", "name": "bot", "icon": None, "description": "",
-                        "bot_public": True, "bot_require_code_grant": False, "verify_key": "0",
-                        "owner": {"id": "2", "username": "owner", "discriminator": "0", "avatar": None}, "flags": 0,
+                        "id": "1",
+                        "name": "bot",
+                        "icon": None,
+                        "description": "",
+                        "bot_public": True,
+                        "bot_require_code_grant": False,
+                        "verify_key": "0",
+                        "owner": {"id": "2", "username": "owner", "discriminator": "0", "avatar": None},
+                        "flags": 0,
                     }
                 return await orig_request(route, **kwargs)
 
@@ -300,7 +341,9 @@ def test_real_discord_client_retries_login_without_reusing_closed_connector(monk
     asyncio.run(go())
 
 
-@pytest.mark.parametrize("error", [discord.LoginFailure("bad token"), discord.PrivilegedIntentsRequired(None), ValueError("bug")])
+@pytest.mark.parametrize(
+    "error", [discord.LoginFailure("bad token"), discord.PrivilegedIntentsRequired(None), ValueError("bug")]
+)
 def test_a_wrong_token_missing_intents_or_a_bug_end_the_start_at_once(error, monkeypatch):
     waits = []
 
@@ -332,9 +375,11 @@ def test_a_stop_during_a_wait_between_logins_ends_the_start_at_once():
 def test_a_signal_in_the_middle_of_an_outage_stops_the_bot_cleanly(which, monkeypatch):
     loop_class = type(asyncio.new_event_loop())
     handlers = {}
-    monkeypatch.setattr(loop_class, "add_signal_handler", lambda self, sig, callback: handlers.__setitem__(sig, callback), raising=False)
+    monkeypatch.setattr(
+        loop_class, "add_signal_handler", lambda self, sig, callback: handlers.__setitem__(sig, callback), raising=False
+    )
     monkeypatch.setattr(R.sys, "platform", "linux")  # the signal hooks are set off Windows
-    bot = FakeBot(failures=10 ** 6)
+    bot = FakeBot(failures=10**6)
 
     def signal_on_second_login(b):
         if b.logins == 2:
@@ -342,7 +387,9 @@ def test_a_signal_in_the_middle_of_an_outage_stops_the_bot_cleanly(which, monkey
 
     bot.on_login = signal_on_second_login
     real = R.Backoff
-    monkeypatch.setattr(R, "Backoff", lambda: real(0.01, 1000.0, 600.0))  # a quick first wait, then a long one the signal has to cut short
+    monkeypatch.setattr(
+        R, "Backoff", lambda: real(0.01, 1000.0, 600.0)
+    )  # a quick first wait, then a long one the signal has to cut short
     began = time.monotonic()
     R.run_bot(bot, "token")
     assert time.monotonic() - began < 1.5
@@ -428,10 +475,15 @@ def test_the_gateway_counts_as_up_only_while_its_socket_is_open(cfg):
 
 # ---- background work ----
 
+
 def test_the_status_loop_survives_a_dropped_connection_and_waits_while_the_gateway_is_down(monkeypatch, caplog):
     monkeypatch.setattr(bot_module, "PRESENCE_EVERY", 0)
     sent, turns = [], {"n": 0}
-    errors = [aiohttp.ClientConnectionError("Cannot write to closing transport"), closed(1006), OSError(errno.ECONNRESET, "reset")]
+    errors = [
+        aiohttp.ClientConnectionError("Cannot write to closing transport"),
+        closed(1006),
+        OSError(errno.ECONNRESET, "reset"),
+    ]
 
     async def change_presence(status, activity):
         sent.append(activity.name)
@@ -445,8 +497,13 @@ def test_the_status_loop_survives_a_dropped_connection_and_waits_while_the_gatew
         turns["n"] += 1
         return turns["n"] > 12
 
-    me = SimpleNamespace(wait_until_ready=ready, is_closed=is_closed, engine=SimpleNamespace(ready=True, status="ready"),
-                         change_presence=change_presence, gateway_up=False)
+    me = SimpleNamespace(
+        wait_until_ready=ready,
+        is_closed=is_closed,
+        engine=SimpleNamespace(ready=True, status="ready"),
+        change_presence=change_presence,
+        gateway_up=False,
+    )
 
     async def go():
         task = asyncio.ensure_future(bot_module.WhiskersBot._presence(me))
@@ -489,8 +546,12 @@ def test_the_chores_count_an_unreachable_ai_server_quietly_and_wait_longer_each_
         return None
 
     scheduler = SimpleNamespace(idle_for=lambda: 10_000, busy=False, run_chore=run_chore)
-    me = SimpleNamespace(db=SimpleNamespace(prune=prune), engine=SimpleNamespace(ready=True), scheduler=scheduler,
-                         brain=SimpleNamespace(next_chore=next_chore))
+    me = SimpleNamespace(
+        db=SimpleNamespace(prune=prune),
+        engine=SimpleNamespace(ready=True),
+        scheduler=scheduler,
+        brain=SimpleNamespace(next_chore=next_chore),
+    )
 
     async def go():
         task = asyncio.ensure_future(bot_module.WhiskersBot._chores(me))
@@ -500,7 +561,9 @@ def test_the_chores_count_an_unreachable_ai_server_quietly_and_wait_longer_each_
 
     asyncio.run(go())
     backoff_waits = [w for w in waits if w not in (bot_module.CHORE_CHECK_EVERY, 60)]
-    tops = [min(600.0, 60.0 * 2 ** i) for i in range(6)]  # 60, 120, 240, 480, 600, 600: each wait in the top half of its step
+    tops = [
+        min(600.0, 60.0 * 2**i) for i in range(6)
+    ]  # 60, 120, 240, 480, 600, 600: each wait in the top half of its step
     assert len(backoff_waits) == 6 and all(top / 2 <= w <= top for w, top in zip(backoff_waits, tops)), backoff_waits
     assert len(outage_lines(caplog, "Outage: the AI server")) == 1
     assert len(outage_lines(caplog, "Outage over: the AI server")) == 1
@@ -547,8 +610,13 @@ def test_mischief_waits_while_the_gateway_is_down():
     async def must_not_be_read(*args):
         raise AssertionError("mischief looked for a channel while the gateway was down")
 
-    bot = SimpleNamespace(engine=SimpleNamespace(ready=True), scheduler=SimpleNamespace(busy=False), gateway_up=False,
-                          guilds=[SimpleNamespace(id=1)], db=SimpleNamespace(guild_settings=must_not_be_read))
+    bot = SimpleNamespace(
+        engine=SimpleNamespace(ready=True),
+        scheduler=SimpleNamespace(busy=False),
+        gateway_up=False,
+        guilds=[SimpleNamespace(id=1)],
+        db=SimpleNamespace(guild_settings=must_not_be_read),
+    )
     asyncio.run(Chat(bot).start_mischief())
 
 
@@ -565,16 +633,20 @@ def test_a_dropped_connection_never_escapes_the_reply_paths():
     async def go():
         async with typing_indicator(SimpleNamespace(typing=Typing)):
             pass
-        await Chat(SimpleNamespace())._react(SimpleNamespace(add_reaction=add_reaction, channel=SimpleNamespace(id=5)), "💤")
+        await Chat(SimpleNamespace())._react(
+            SimpleNamespace(add_reaction=add_reaction, channel=SimpleNamespace(id=5)), "💤"
+        )
 
     asyncio.run(go())
 
 
 # ---- the engine's downloads ----
 
+
 def managed(cfg, tmp_path):
-    cfg = dataclasses.replace(cfg, data_dir=tmp_path, engine_dir=tmp_path / "engine", models_dir=tmp_path / "models",
-                              llm_backend="managed")
+    cfg = dataclasses.replace(
+        cfg, data_dir=tmp_path, engine_dir=tmp_path / "engine", models_dir=tmp_path / "models", llm_backend="managed"
+    )
     return ManagedEngine(cfg)
 
 
@@ -588,7 +660,9 @@ def unreachable_download():
         return wrapped
 
 
-def test_a_first_start_during_an_outage_downloads_and_starts_once_the_internet_is_back(cfg, tmp_path, monkeypatch, caplog):
+def test_a_first_start_during_an_outage_downloads_and_starts_once_the_internet_is_back(
+    cfg, tmp_path, monkeypatch, caplog
+):
     caplog.set_level(logging.INFO)
     monkeypatch.setattr(engine_module, "DOWNLOAD_BACKOFF", (0.001, 2.0, 0.002))
     engine = managed(cfg, tmp_path)
@@ -680,7 +754,7 @@ class FakeResponse:
 
     async def _chunks(self, size):
         for start in range(0, len(self._body), 4):
-            yield self._body[start:start + 4]
+            yield self._body[start : start + 4]
 
 
 class FakeSession:
@@ -712,7 +786,9 @@ def test_a_download_that_isnt_a_model_is_deleted_instead_of_kept(cfg, tmp_path, 
     dest = tmp_path / "models" / "whiskers.gguf"
     session = FakeSession([FakeResponse(200, b"<html>Sign in to the network</html>")])
     with pytest.raises(EngineError, match="isn't the right kind of file"):
-        asyncio.run(engine._download(session, "https://example.invalid/m.gguf", dest, "model", magic=engine_module.GGUF_MAGIC))
+        asyncio.run(
+            engine._download(session, "https://example.invalid/m.gguf", dest, "model", magic=engine_module.GGUF_MAGIC)
+        )
     assert not dest.exists() and not dest.with_name(dest.name + ".part").exists()
     good = FakeSession([FakeResponse(200, b"GGUF" + b"\0" * 20)])
     asyncio.run(engine._download(good, "https://example.invalid/m.gguf", dest, "model", magic=engine_module.GGUF_MAGIC))
@@ -725,7 +801,11 @@ def test_a_download_cut_off_by_the_outage_never_sits_where_a_finished_one_is_loo
     dest = tmp_path / "models" / "whiskers.gguf"
     cut = [FakeResponse(200, b"GGUF" + b"\0" * 8, length=1000) for _ in range(5)]
     with pytest.raises(EngineError) as raised:
-        asyncio.run(engine._download(FakeSession(cut), "https://example.invalid/m.gguf", dest, "model", magic=engine_module.GGUF_MAGIC))
+        asyncio.run(
+            engine._download(
+                FakeSession(cut), "https://example.invalid/m.gguf", dest, "model", magic=engine_module.GGUF_MAGIC
+            )
+        )
     assert R.transient_cause(raised.value) is not None  # so _prepare waits for the internet and tries again
     assert not dest.exists() and dest.with_name(dest.name + ".part").exists()  # kept only as the part to resume from
 
@@ -739,6 +819,6 @@ def test_an_engine_archive_that_wont_unpack_is_removed(cfg, tmp_path):
 
     engine._download = download
     dest = tmp_path / "engine" / "b1" / "prebuilt"
-    with pytest.raises(Exception):
+    with pytest.raises(tarfile.TarError):
         asyncio.run(engine._download_prebuilt("b1", "x64", dest))
     assert list((tmp_path / "engine").glob("*.tar.gz")) == [] and not (dest.parent / "unpack").exists()

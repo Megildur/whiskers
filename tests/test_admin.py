@@ -50,9 +50,12 @@ def test_the_journal_says_when_it_next_updates(cfg):
     from whiskers.db import Journal
 
     import dataclasses
+
     cfg = dataclasses.replace(cfg, reflect_every=15, reflect_min_hours=1.0)
-    assert next_update(Journal("- j", 2, 0.0, since_reflection=9), cfg, now=10_000.0) == \
-        "next update after 6 more messages from Whiskers"
+    assert (
+        next_update(Journal("- j", 2, 0.0, since_reflection=9), cfg, now=10_000.0)
+        == "next update after 6 more messages from Whiskers"
+    )
     waiting = Journal("- j", 2, 0.0, since_reflection=20, reflected_at=10_000.0 - 1200)
     assert next_update(waiting, cfg, now=10_000.0) == "next update in about 40 min"
     due = Journal("- j", 2, 0.0, since_reflection=20, reflected_at=0.0)

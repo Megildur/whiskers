@@ -1,4 +1,5 @@
 """Fast replies: cache slots per conversation, warming them up, and posting before the model is done."""
+
 import asyncio
 import dataclasses
 import json
@@ -142,8 +143,9 @@ def test_a_prompt_that_doesnt_fit_is_retried_with_less_history(cfg, tmp_path):
         assert await brain.compose(msg, "direct") == "*purrs*"
         first, second = (len(call[0]) for call in llm.calls)
         assert second <= first
-        assert sum(m["content"].count("*pets*") for m in llm.calls[1][0]) < \
-            sum(m["content"].count("*pets*") for m in llm.calls[0][0])
+        assert sum(m["content"].count("*pets*") for m in llm.calls[1][0]) < sum(
+            m["content"].count("*pets*") for m in llm.calls[0][0]
+        )
         await brain.db.close()
 
     asyncio.run(go())
@@ -152,8 +154,10 @@ def test_a_prompt_that_doesnt_fit_is_retried_with_less_history(cfg, tmp_path):
 def test_a_scene_note_cut_off_at_its_limit_ends_cleanly(cfg, tmp_path):
     class LongScene(Model):
         async def answer(self, messages, kwargs):
-            scene = ("Whiskers was having fun with the dare, but Milo's stern tone gives him pause. He loves a good "
-                     "game but he knows when to stop, so he sits down and wraps his tail around his paws")[:SCENE_LIMIT]
+            scene = (
+                "Whiskers was having fun with the dare, but Milo's stern tone gives him pause. He loves a good "
+                "game but he knows when to stop, so he sits down and wraps his tail around his paws"
+            )[:SCENE_LIMIT]
             assert len(scene) == SCENE_LIMIT
             return json.dumps({"scene": scene, "reply": "*freezes*", "feeling": "neutral", "about": ""})
 
@@ -163,8 +167,10 @@ def test_a_scene_note_cut_off_at_its_limit_ends_cleanly(cfg, tmp_path):
         msg = message(mentions_me=True)
         await brain.observe(msg, GuildSettings(), 0)
         await brain.compose(msg, "direct")
-        assert brain.last_scene(10) == ("Whiskers was having fun with the dare, but Milo's stern tone gives him "
-                                        "pause. He loves a good game but he knows when to stop")
+        assert brain.last_scene(10) == (
+            "Whiskers was having fun with the dare, but Milo's stern tone gives him "
+            "pause. He loves a good game but he knows when to stop"
+        )
         await brain.db.close()
 
     asyncio.run(go())
@@ -178,8 +184,9 @@ def test_scene_note_after_the_message_posts_even_sooner(cfg, tmp_path):
     class ReplyFirst(Model):
         async def answer(self, messages, kwargs):
             self.calls.append((messages, kwargs))
-            return json.dumps({"reply": "*purrs*", "scene": "Brandon pets him; he purrs", "feeling": "liked",
-                               "about": "pets"})
+            return json.dumps(
+                {"reply": "*purrs*", "scene": "Brandon pets him; he purrs", "feeling": "liked", "about": "pets"}
+            )
 
     async def go():
         llm = ReplyFirst()
@@ -196,7 +203,10 @@ def test_scene_note_after_the_message_posts_even_sooner(cfg, tmp_path):
         assert posted == [("*purrs*", 0)]  # posted before the note and feeling were written
         assert brain.last_scene(10) == "Brandon pets him; he purrs" and brain.last_feeling(10)[0] == "liked"
         assert list(llm.calls[0][1]["json_schema"]["properties"])[0] == "reply"
-        assert '"reply": your message to the chat.\n- "scene": a private note for next time' in llm.calls[0][0][0]["content"]
+        assert (
+            '"reply": your message to the chat.\n- "scene": a private note for next time'
+            in llm.calls[0][0][0]["content"]
+        )
         await brain.db.close()
 
     asyncio.run(go())
@@ -246,8 +256,14 @@ def test_a_reply_narrated_without_asterisks_is_kept_as_an_action(cfg, tmp_path):
     class Narrator(Model):
         async def answer(self, messages, kwargs):
             self.calls.append((messages, kwargs))
-            return json.dumps({"scene": "Brandon pets him", "reply": "Whiskers leans into Brandon's hand and purrs.",
-                               "feeling": "liked", "about": "pets"})
+            return json.dumps(
+                {
+                    "scene": "Brandon pets him",
+                    "reply": "Whiskers leans into Brandon's hand and purrs.",
+                    "feeling": "liked",
+                    "about": "pets",
+                }
+            )
 
     async def go():
         brain = brain_for(cfg, tmp_path, Narrator())
@@ -461,8 +477,9 @@ def test_what_happened_before_the_chat_in_view_comes_back_from_scene_notes(cfg, 
         brain = brain_for(dataclasses.replace(cfg, history_messages=8), tmp_path, llm)
         await brain.db.connect()
         for i in range(10):
-            msg = message("*sets down a bowl of goat milk*" if i == 0 else f"*types {i}*", 1000 + i * 10,
-                          mentions_me=True)
+            msg = message(
+                "*sets down a bowl of goat milk*" if i == 0 else f"*types {i}*", 1000 + i * 10, mentions_me=True
+            )
             await brain.observe(msg, GuildSettings(reactions=False), 0)
             await brain.compose(msg, "direct")
             await brain.record_own_message(msg, msg.message_id + 1, "*purrs*", 1000.0 + i)
@@ -485,8 +502,13 @@ def test_scene_notes_from_before_a_long_silence_stay_behind(cfg, tmp_path):
     async def go():
         brain = brain_for(cfg, tmp_path, Model())
         await brain.db.connect()
-        for i, (at, scene) in enumerate([(1000.0, "yesterday's nap"), (20000.0, "Brandon put out goat milk"),
-                                         (20100.0, "Whiskers sniffed it and left")]):
+        for i, (at, scene) in enumerate(
+            [
+                (1000.0, "yesterday's nap"),
+                (20000.0, "Brandon put out goat milk"),
+                (20100.0, "Whiskers sniffed it and left"),
+            ]
+        ):
             await brain.db.add_message(1, 10, 500 + i, 0, "Whiskers", "*purrs*", at, is_self=True, scene=scene)
         await brain.db.add_message(1, 10, 600, 8, "Brandon", "*types*", 20200.0)
         rows = await brain.db.recent_messages(10, 1)

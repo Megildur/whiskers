@@ -2,6 +2,7 @@
 
 Everything here is plain code that picks from lists, so it costs no model time. The mood and the fixation only change at the boundaries of the parts of the day, which keeps the notes that carry them identical between replies, so llama.cpp can keep reading them from its cache (brain.Brain.prepare_next). The mood note is in every reply; the fixation note is only added to some, and last, so leaving it out costs the cache nothing but its own few words.
 """
+
 from __future__ import annotations
 
 import random
@@ -48,28 +49,50 @@ FIXATIONS = [
 @dataclass(frozen=True)
 class Arc:
     """A game Whiskers starts on his own and keeps coming back to for a few messages."""
+
     key: str
     opener: str  # what he sets out to do, as the idea for the message that starts it
     ongoing: str  # how it reads in his notes once it has begun
 
 
 ARCS = [
-    Arc("stash", "start a secret stash: steal something small (a sock, a bottle cap, a pen) and carry it off to hide it",
-        "you have a secret stash of stolen things that you keep adding to, checking on and guarding"),
-    Arc("hunt", "spot something small and fast that nobody else can see and start hunting it, dragging whoever is "
-                "nearby into the chase",
-        "you're hunting something small and fast that only you can see, and you want the people around to help"),
-    Arc("fort", "claim a box or a laundry basket as your fortress and ambush the next person who walks past",
-        "you've claimed a box as your fortress and ambush anyone who goes near it"),
-    Arc("door", "decide that something behind a closed door or cupboard is vitally important, and scratch and yowl "
-                "until somebody opens it",
-        "you're certain something important is behind a closed door and you won't give up until it's opened"),
-    Arc("gifts", "start bringing people gifts, one at a time, each stranger than the last",
-        "you're bringing people gifts, one at a time, each stranger than the last"),
-    Arc("dinner", "decide it's long past dinner time and run a campaign to get fed: stare, yowl, sit by the bowl",
-        "you've decided it's long past dinner and you're running a campaign to get fed"),
-    Arc("throne", "take the best seat in the room as your throne and refuse to give it up",
-        "you took the best seat in the room as your throne and defend it from everyone"),
+    Arc(
+        "stash",
+        "start a secret stash: steal something small (a sock, a bottle cap, a pen) and carry it off to hide it",
+        "you have a secret stash of stolen things that you keep adding to, checking on and guarding",
+    ),
+    Arc(
+        "hunt",
+        "spot something small and fast that nobody else can see and start hunting it, dragging whoever is "
+        "nearby into the chase",
+        "you're hunting something small and fast that only you can see, and you want the people around to help",
+    ),
+    Arc(
+        "fort",
+        "claim a box or a laundry basket as your fortress and ambush the next person who walks past",
+        "you've claimed a box as your fortress and ambush anyone who goes near it",
+    ),
+    Arc(
+        "door",
+        "decide that something behind a closed door or cupboard is vitally important, and scratch and yowl "
+        "until somebody opens it",
+        "you're certain something important is behind a closed door and you won't give up until it's opened",
+    ),
+    Arc(
+        "gifts",
+        "start bringing people gifts, one at a time, each stranger than the last",
+        "you're bringing people gifts, one at a time, each stranger than the last",
+    ),
+    Arc(
+        "dinner",
+        "decide it's long past dinner time and run a campaign to get fed: stare, yowl, sit by the bowl",
+        "you've decided it's long past dinner and you're running a campaign to get fed",
+    ),
+    Arc(
+        "throne",
+        "take the best seat in the room as your throne and refuse to give it up",
+        "you took the best seat in the room as your throne and defend it from everyone",
+    ),
 ]
 ARC_BEATS = 3  # his own messages after the one that starts it, in which he keeps it going
 ARC_LIFETIME = 2 * 3600  # an unfinished game is forgotten after this long
@@ -89,18 +112,24 @@ def rhythm(guild_id: int, day: int, part: str) -> tuple[str, str]:
 def wants_note(guild_id: int, day: int, part: str) -> str:
     """His mood as a note, with permission to follow it instead of what people ask once he has reacted to what they just did."""
     mood = rhythm(guild_id, day, part)[0]
-    return (f"Your own mood this {part}: {mood}. You have a mind of your own: when that pulls at you more than what "
-            "someone wants, you may do it your way and let them keep up, but react to what they just did first.")
+    return (
+        f"Your own mood this {part}: {mood}. You have a mind of your own: when that pulls at you more than what "
+        "someone wants, you may do it your way and let them keep up, but react to what they just did first."
+    )
 
 
 def fixation_note(guild_id: int, day: int, part: str) -> str:
     """What he keeps thinking about this part of the day, for the replies that bring it up. It never wins over what someone is doing with him right now."""
     fixation = rhythm(guild_id, day, part)[1]
-    return (f"Lately you've also been thinking about {fixation}. Only bring it up if nothing else is going on: when "
-            "someone is petting, feeding, playing with or calling you, or you're busy with a game or a toy, give them "
-            "your attention and leave it for later.")
+    return (
+        f"Lately you've also been thinking about {fixation}. Only bring it up if nothing else is going on: when "
+        "someone is petting, feeding, playing with or calling you, or you're busy with a game or a toy, give them "
+        "your attention and leave it for later."
+    )
 
 
 def arc_note(arc: Arc) -> str:
-    return (f"A game you started and are still caught up in: {arc.ongoing}. Keep it going in your own way, twist it or "
-            "pull someone in, unless someone is sad or it's a serious moment. It fades after a few more messages.")
+    return (
+        f"A game you started and are still caught up in: {arc.ongoing}. Keep it going in your own way, twist it or "
+        "pull someone in, unless someone is sad or it's a serious moment. It fades after a few more messages."
+    )

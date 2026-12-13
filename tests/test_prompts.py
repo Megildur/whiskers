@@ -32,8 +32,13 @@ def test_notes_come_before_the_newest_messages_so_they_can_be_read_ahead():
     assert [m["role"] for m in ahead] == ["system", "user", "assistant", "user"]
     assert ahead[-1]["content"] == "(Whiskers's private notes, not part of the chat)\n- It's night."
 
-    later = reply_messages("SYSTEM", rows + [msg(3, "Bob", "*pets you*")], ["It's night."], "Whiskers",
-                           after=['Bob just said or did: "*pets you*".'])
+    later = reply_messages(
+        "SYSTEM",
+        rows + [msg(3, "Bob", "*pets you*")],
+        ["It's night."],
+        "Whiskers",
+        after=['Bob just said or did: "*pets you*".'],
+    )
     assert later[:-1] == ahead[:-1]  # everything before the last turn is the same...
     assert later[-1]["content"].startswith(ahead[-1]["content"] + "\n\nBob: *pets you*")  # ...and so is its start
     assert later[-1]["content"].endswith('notes on the newest messages)\n- Bob just said or did: "*pets you*".')
@@ -45,7 +50,9 @@ def test_parse_journal_keeps_bullets_only():
 
 
 def test_parse_journal_accepts_numbered_lists():
-    assert parse_journal("1. I'm Whiskers.\n2) I can hear thoughts now.") == "- I'm Whiskers.\n- I can hear thoughts now."
+    assert (
+        parse_journal("1. I'm Whiskers.\n2) I can hear thoughts now.") == "- I'm Whiskers.\n- I can hear thoughts now."
+    )
 
 
 def test_parse_journal_rejects_non_journals():
@@ -66,7 +73,8 @@ def test_journal_from_lines_normalises_bullets():
     from whiskers.prompts import journal_from_lines
 
     assert journal_from_lines(["- I'm Whiskers.", "* I nap a lot", "", "I love tuna"]) == (
-        "- I'm Whiskers.\n- I nap a lot\n- I love tuna")
+        "- I'm Whiskers.\n- I nap a lot\n- I love tuna"
+    )
     assert journal_from_lines(["only one"]) is None
 
 
@@ -89,11 +97,25 @@ def test_system_prompt_names_whiskers_human():
 def test_replies_say_how_the_person_made_whiskers_feel():
     from whiskers.prompts import REPLY_SCHEMA, reflection_messages, reply_system_prompt
 
-    assert list(REPLY_SCHEMA["properties"]) == ["scene", "reply", "feeling", "about", "now"]  # the reply is posted early
+    assert list(REPLY_SCHEMA["properties"]) == [
+        "scene",
+        "reply",
+        "feeling",
+        "about",
+        "now",
+    ]  # the reply is posted early
     assert "hated" in REPLY_SCHEMA["properties"]["feeling"]["enum"]
     assert '"feeling": how what the person you\'re answering' in reply_system_prompt("P", "- j", "Whiskers", False)
-    messages = reflection_messages("Whiskers", "P", "- j", [], "chat", can_speak=False, may_learn=False,
-                                   people=["Tearyu: someone it doesn't trust; didn't like tail pulling"])
+    messages = reflection_messages(
+        "Whiskers",
+        "P",
+        "- j",
+        [],
+        "chat",
+        can_speak=False,
+        may_learn=False,
+        people=["Tearyu: someone it doesn't trust; didn't like tail pulling"],
+    )
     assert "- Tearyu: someone it doesn't trust; didn't like tail pulling" in messages[1]["content"]
 
 
@@ -116,8 +138,10 @@ def test_feelings_are_about_the_act_and_nobody_else_can_claim_whiskers():
 
 
 def test_journal_lines_that_teach_dog_habits_are_left_out():
-    journal = ("- I'm Whiskers, a cat.\n- I've learned to tail thump when I'm happy or confused.\n"
-               "- Brandon says it's a dog behavior, but I like it.\n- I hiss when the dog next door barks.")
+    journal = (
+        "- I'm Whiskers, a cat.\n- I've learned to tail thump when I'm happy or confused.\n"
+        "- Brandon says it's a dog behavior, but I like it.\n- I hiss when the dog next door barks."
+    )
     system = reply_system_prompt("A cat.", journal, "Whiskers", False)
     assert "tail thump" not in system and "dog behavior" not in system
     assert "I hiss when the dog next door barks." in system  # dogs can still be part of his life

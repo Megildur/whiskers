@@ -1,4 +1,5 @@
 """The start-up update follows the host's BRANCH variable."""
+
 import subprocess
 
 import main
@@ -7,7 +8,9 @@ GIT_IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
 
 
 def git(cwd, *args):
-    return subprocess.run(["git", *GIT_IDENTITY, "-C", str(cwd), *args], capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run(
+        ["git", *GIT_IDENTITY, "-C", str(cwd), *args], capture_output=True, text=True, check=True
+    ).stdout.strip()
 
 
 def test_a_server_on_another_branch_moves_to_the_branch_the_host_names(tmp_path, monkeypatch, capsys):
