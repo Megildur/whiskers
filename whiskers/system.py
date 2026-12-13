@@ -11,6 +11,8 @@ import platform
 from pathlib import Path
 
 CGROUP = Path("/sys/fs/cgroup")
+# Linux's own figure for the machine's RAM; Windows and macOS have no such file, so the limit there is unknown.
+MEMINFO = Path("/proc/meminfo")
 
 
 def _read(path: Path) -> str | None:
@@ -51,7 +53,7 @@ def memory_limit_bytes() -> int | None:
         value = _read(path)
         if value and value.isdigit() and int(value) < 1 << 60:
             limits.append(int(value))
-    meminfo = _read(Path("/proc/meminfo"))
+    meminfo = _read(MEMINFO)
     if meminfo:
         for line in meminfo.splitlines():
             if line.startswith("MemTotal:"):
