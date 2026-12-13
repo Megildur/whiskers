@@ -36,7 +36,8 @@ import random
 import re
 import time
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Awaitable, Callable
+from typing import TYPE_CHECKING
+from collections.abc import Awaitable, Callable
 
 from . import discord_scenes, marathon_scenes
 from .brain import FALLBACK_ACTIONS, Brain, Incoming

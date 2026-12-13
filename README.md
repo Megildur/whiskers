@@ -276,3 +276,13 @@ Set `LLM_BACKEND=external` in `.env` to use any OpenAI-compatible server instead
 | `data/`, `engine/`, `models/` | Created on first start; not in git. |
 
 Run the tests with `pip install pytest && python -m pytest`.
+
+The code is formatted and checked with [Ruff](https://docs.astral.sh/ruff/), pinned in `requirements-dev.txt` (a tool for working on the code; the bot doesn't need it to run). The settings are in `ruff.toml`: lines up to 120 characters, double quotes, the lint rules that find bugs, and no syntax newer than Python 3.10. Before committing, run:
+
+```bash
+pip install -r requirements-dev.txt
+ruff format .
+ruff check .
+```
+
+`ruff check --fix .` fixes what it safely can. The commit that only reformatted the code is listed in `.git-blame-ignore-revs`, which GitHub's blame view skips; to skip it locally too, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.

@@ -6,7 +6,7 @@ import io
 import logging
 import time
 from collections import deque
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING
 
 import discord
 from discord import app_commands
@@ -20,10 +20,14 @@ from ..ui import ask_to_confirm, embed
 if TYPE_CHECKING:
     from ..bot import WhiskersBot
 
-ChannelTarget = Union[
-    discord.TextChannel, discord.VoiceChannel, discord.StageChannel, discord.ForumChannel,
-    discord.CategoryChannel, discord.Thread,
-]
+ChannelTarget = (
+    discord.TextChannel
+    | discord.VoiceChannel
+    | discord.StageChannel
+    | discord.ForumChannel
+    | discord.CategoryChannel
+    | discord.Thread
+)
 log = logging.getLogger("whiskers.admin")
 
 UNSET_RULE = {
@@ -302,7 +306,7 @@ class Admin(commands.GroupCog, group_name="whiskers", group_description="Set up 
         channel="Set it for just this channel or category instead of the whole server",
     )
     async def chattiness(self, interaction: discord.Interaction, percent: app_commands.Range[int, 0, 100],
-                         channel: Optional[ChannelTarget] = None) -> None:
+                         channel: ChannelTarget | None = None) -> None:
         if channel is None:
             await self.bot.db.update_guild_settings(interaction.guild_id, chattiness=percent)
             where = "across the server"
@@ -336,8 +340,8 @@ class Admin(commands.GroupCog, group_name="whiskers", group_description="Set up 
         name_trigger="Saying Whiskers' name counts as talking to it",
         ping_on_reply="Ping people when Whiskers replies to them",
     )
-    async def options(self, interaction: discord.Interaction, reactions: Optional[bool] = None,
-                      name_trigger: Optional[bool] = None, ping_on_reply: Optional[bool] = None) -> None:
+    async def options(self, interaction: discord.Interaction, reactions: bool | None = None,
+                      name_trigger: bool | None = None, ping_on_reply: bool | None = None) -> None:
         changes = {k: v for k, v in {"reactions": reactions, "name_trigger": name_trigger,
                                      "ping_on_reply": ping_on_reply}.items() if v is not None}
         settings = (await self.bot.db.update_guild_settings(interaction.guild_id, **changes) if changes
@@ -349,7 +353,7 @@ class Admin(commands.GroupCog, group_name="whiskers", group_description="Set up 
 
     @app_commands.command(name="owner", description="Choose who Whiskers belongs to (default: the server owner)")
     @app_commands.describe(member="Whiskers' human. Leave empty to see who it is now.")
-    async def owner(self, interaction: discord.Interaction, member: Optional[discord.Member] = None) -> None:
+    async def owner(self, interaction: discord.Interaction, member: discord.Member | None = None) -> None:
         if member is not None:
             if member.bot:
                 await interaction.response.send_message("Whiskers can't belong to a bot.", ephemeral=True)
@@ -413,8 +417,8 @@ class Admin(commands.GroupCog, group_name="whiskers", group_description="Set up 
                             value=group)
         for group in GROUPS
     ] + [app_commands.Choice(name=f"all ({len(SCENES)} scenes, {_expected_time(list(SCENES))})", value="all")])
-    async def simulate(self, interaction: discord.Interaction, pack: Optional[app_commands.Choice[str]] = None,
-                       scene: Optional[str] = None) -> None:
+    async def simulate(self, interaction: discord.Interaction, pack: app_commands.Choice[str] | None = None,
+                       scene: str | None = None) -> None:
         if not self.bot.engine.ready:
             await interaction.response.send_message(f"Whiskers' brain isn't ready yet ({self.bot.engine.status}).",
                                                     ephemeral=True)

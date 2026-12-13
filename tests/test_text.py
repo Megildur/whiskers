@@ -23,7 +23,7 @@ def test_clean_reply_handles_bold_labels_and_notes_leaks():
 
 def test_clean_reply_keeps_ordinary_colons_and_blocks_mass_pings():
     raw = "Note: *stares* @everyone"
-    assert clean_reply(raw, "Whiskers", ["Alice"]) == "Note: *stares* @​everyone"
+    assert clean_reply(raw, "Whiskers", ["Alice"]) == "Note: *stares* @\u200beveryone"
 
 
 def test_clean_reply_unwraps_quotes():

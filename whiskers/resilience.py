@@ -19,7 +19,8 @@ import socket
 import ssl
 import sys
 import time
-from typing import Any, Callable, Iterable
+from typing import Any
+from collections.abc import Callable, Iterable
 
 import aiohttp
 import discord

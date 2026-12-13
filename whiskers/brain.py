@@ -10,10 +10,10 @@ import logging
 import random
 import re
 import time
-from contextlib import AsyncExitStack
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from typing import AsyncContextManager, Awaitable, Callable
 
 from .config import Config
 from .db import (
@@ -603,7 +603,7 @@ class Brain:
                       f" (a game: {game[0].key})" if game and game[1] == ARC_BEATS + 1 else "")
         return job
 
-    async def respond(self, job: ReplyJob, typing: Callable[[], AsyncContextManager],
+    async def respond(self, job: ReplyJob, typing: Callable[[], AbstractAsyncContextManager],
                       deliver: Callable[[str], Awaitable[int | None]],
                       react: Callable[[int, str], Awaitable[None]] | None = None) -> str | None:
         """Think of a reply and hand it to `deliver`, which posts it and returns the new message's ID.

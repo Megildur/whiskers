@@ -130,7 +130,7 @@ def clean_reply(text: str, bot_name: str, other_names: list[str]) -> str:
     text = "\n".join(lines).strip()
     if len(text) >= 2 and text[0] == text[-1] == '"' and text.count('"') == 2:
         text = text[1:-1].strip()
-    text = text.replace("@everyone", "@​everyone").replace("@here", "@​here")
+    text = text.replace("@everyone", "@\u200beveryone").replace("@here", "@\u200bhere")
     text = re.sub(r"\n{3,}", "\n\n", text)
     if len(text) > 1900:
         cut = text[:1900]

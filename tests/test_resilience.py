@@ -6,7 +6,7 @@ import gzip
 import logging
 import socket
 import ssl
-import sys
+import tarfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -739,6 +739,6 @@ def test_an_engine_archive_that_wont_unpack_is_removed(cfg, tmp_path):
 
     engine._download = download
     dest = tmp_path / "engine" / "b1" / "prebuilt"
-    with pytest.raises(Exception):
+    with pytest.raises(tarfile.TarError):
         asyncio.run(engine._download_prebuilt("b1", "x64", dest))
     assert list((tmp_path / "engine").glob("*.tar.gz")) == [] and not (dest.parent / "unpack").exists()
